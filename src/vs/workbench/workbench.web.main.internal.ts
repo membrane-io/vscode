@@ -39,6 +39,8 @@ import './contrib/membrane/browser/membraneEditorMetrics.contribution.js';
 
 // MEMBRANE Editor Decorations (view zones + highlights)
 import './contrib/membrane/browser/membraneEditorDecorations.contribution.js';
+// MEMBRANE: an editor part for each program tile of gaze.
+import './contrib/membrane/browser/membraneEditorSurfaces.contribution.js';
 
 registerSingleton(IContextMenuService, MembraneContextMenuService, InstantiationType.Delayed);
 registerSingleton(IHoverService, MembraneHoverService, InstantiationType.Delayed);
