@@ -3,10 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IWorkspaceFolderLocationService } from '../../../../platform/workspace/common/folderLocations.js';
 import { localize } from '../../../../nls.js';
 import { IWorkspaceEditingService } from '../common/workspaceEditing.js';
 import { URI } from '../../../../base/common/uri.js';
-import { hasWorkspaceFileExtension, isUntitledWorkspace, isWorkspaceIdentifier, IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { hasWorkspaceFileExtension, isUntitledWorkspace, isWorkspaceIdentifier, IWorkspaceContextService, toWorkspaceIdentifier } from '../../../../platform/workspace/common/workspace.js';
 import { IJSONEditingService } from '../../configuration/common/jsonEditing.js';
 import { IWorkspacesService } from '../../../../platform/workspaces/common/workspaces.js';
 import { WorkspaceService } from '../../configuration/browser/configurationService.js';
@@ -29,11 +30,12 @@ import { INativeHostService } from '../../../../platform/native/common/native.js
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { WorkingCopyBackupService } from '../../workingCopy/common/workingCopyBackupService.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
-import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+import { IWorkspaceTrustEnablementService, IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IWorkbenchConfigurationService } from '../../configuration/common/configuration.js';
 import { IUserDataProfilesService } from '../../../../platform/userDataProfile/common/userDataProfile.js';
 import { IUserDataProfileService } from '../../userDataProfile/common/userDataProfile.js';
 import { ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
 
 export class NativeWorkspaceEditingService extends AbstractWorkspaceEditingService {
 
@@ -60,8 +62,11 @@ export class NativeWorkspaceEditingService extends AbstractWorkspaceEditingServi
 		@IWorkspaceTrustManagementService workspaceTrustManagementService: IWorkspaceTrustManagementService,
 		@IUserDataProfilesService userDataProfilesService: IUserDataProfilesService,
 		@IUserDataProfileService userDataProfileService: IUserDataProfileService,
+		@ILogService logService: ILogService,
+		@IWorkspaceFolderLocationService workspaceFolderLocationService: IWorkspaceFolderLocationService,
+		@IWorkspaceTrustEnablementService workspaceTrustEnablementService: IWorkspaceTrustEnablementService,
 	) {
-		super(jsonEditingService, contextService, configurationService, notificationService, commandService, fileService, textFileService, workspacesService, environmentService, fileDialogService, dialogService, hostService, uriIdentityService, workspaceTrustManagementService, userDataProfilesService, userDataProfileService);
+		super(jsonEditingService, contextService, configurationService, notificationService, commandService, fileService, textFileService, workspacesService, environmentService, fileDialogService, dialogService, hostService, uriIdentityService, workspaceTrustManagementService, userDataProfilesService, userDataProfileService, logService, workspaceFolderLocationService, workspaceTrustEnablementService);
 
 		this.registerListeners();
 	}
@@ -179,17 +184,38 @@ export class NativeWorkspaceEditingService extends AbstractWorkspaceEditingServi
 			return;
 		}
 
-		const result = await this.doEnterWorkspace(workspaceUri);
-		if (result) {
+		try {
+			const oldWorkspace = toWorkspaceIdentifier(this.contextService.getWorkspace());
+			const enterWorkspace = async () => {
+				const result = await this.doEnterWorkspace(workspaceUri);
+				if (result) {
 
-			// Migrate storage to new workspace
-			await this.storageService.switch(result.workspace, true /* preserve data */);
+					// Migrate storage to new workspace
+					await this.storageService.switch(result.workspace, true /* preserve data */);
 
-			// Reinitialize backup service
-			if (this.workingCopyBackupService instanceof WorkingCopyBackupService) {
-				const newBackupWorkspaceHome = result.backupPath ? URI.file(result.backupPath).with({ scheme: this.environmentService.userRoamingDataHome.scheme }) : undefined;
-				this.workingCopyBackupService.reinitialize(newBackupWorkspaceHome);
+					// Reinitialize backup service
+					if (this.workingCopyBackupService instanceof WorkingCopyBackupService) {
+						const newBackupWorkspaceHome = result.backupPath ? URI.file(result.backupPath).with({ scheme: this.environmentService.userRoamingDataHome.scheme }) : undefined;
+						this.workingCopyBackupService.reinitialize(newBackupWorkspaceHome);
+					}
+				}
+
+				return result;
+			};
+			const result = this.workingCopyBackupService instanceof WorkingCopyBackupService
+				? await this.workingCopyBackupService.withBackupPathTransition(enterWorkspace)
+				: await enterWorkspace();
+			if (result) {
+				// Fire event to allow participants to join
+				await this.fireDidEnterWorkspace(oldWorkspace, result.workspace);
 			}
+		} catch (error) {
+			try {
+				await this.extensionService.startExtensionHosts();
+			} catch (restartError) {
+				this.logService.error(restartError);
+			}
+			throw error;
 		}
 
 		// TODO@aeschli: workaround until restarting works

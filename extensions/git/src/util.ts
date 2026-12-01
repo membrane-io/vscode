@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Event, Disposable, EventEmitter, SourceControlHistoryItemRef, l10n, workspace, Uri, DiagnosticSeverity, env, SourceControlHistoryItem } from 'vscode';
-import { dirname, normalize, sep, relative } from 'path';
+import { basename, dirname, normalize, sep, relative } from 'path';
 import { Readable } from 'stream';
 import { promises as fs, createReadStream } from 'fs';
 import byline from 'byline';
+import { Stash } from './git';
 
 export const isMacintosh = process.platform === 'darwin';
 export const isWindows = process.platform === 'win32';
@@ -140,6 +141,9 @@ export function groupBy<T>(arr: T[], fn: (el: T) => string): { [key: string]: T[
 	}, Object.create(null));
 }
 
+export function coalesce<T>(array: ReadonlyArray<T | undefined>): T[] {
+	return array.filter((e): e is T => !!e);
+}
 
 export async function mkdirp(path: string, mode?: number): Promise<boolean> {
 	const mkdir = async () => {
@@ -449,6 +453,28 @@ export class Limiter<T> {
 
 		if (this.outstandingPromises.length > 0) {
 			this.consume();
+		}
+	}
+}
+
+/**
+ * Tracks in-flight operations so that callers can wait until
+ * all of them, including ones started while waiting, have finished.
+ */
+export class PendingOperations {
+
+	private readonly pending = new Set<Promise<unknown>>();
+
+	track<T>(operation: Promise<T>): Promise<T> {
+		this.pending.add(operation);
+		const done = () => this.pending.delete(operation);
+		operation.then(done, done);
+		return operation;
+	}
+
+	async settled(): Promise<void> {
+		while (this.pending.size > 0) {
+			await Promise.allSettled([...this.pending]);
 		}
 	}
 }
@@ -845,4 +871,24 @@ export function extractFilePathFromArgs(argv: string[], startIndex: number): str
 	// If no closing quote was found, remove
 	// leading quote and return the path as-is
 	return path.slice(1);
+}
+
+export function getStashDescription(stash: Stash): string | undefined {
+	if (!stash.commitDate && !stash.branchName) {
+		return undefined;
+	}
+
+	const descriptionSegments: string[] = [];
+	if (stash.commitDate) {
+		descriptionSegments.push(fromNow(stash.commitDate));
+	}
+	if (stash.branchName) {
+		descriptionSegments.push(stash.branchName);
+	}
+
+	return descriptionSegments.join(' \u2022 ');
+}
+
+export function isCopilotWorktreeFolder(path: string): boolean {
+	return basename(path).startsWith('copilot-') || basename(path).startsWith('agents-');
 }

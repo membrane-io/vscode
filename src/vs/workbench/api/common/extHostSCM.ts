@@ -3,12 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-/* eslint-disable local/code-no-native-private */
-
 import { URI, UriComponents } from '../../../base/common/uri.js';
 import { Event, Emitter } from '../../../base/common/event.js';
 import { debounce } from '../../../base/common/decorators.js';
-import { DisposableStore, IDisposable, MutableDisposable } from '../../../base/common/lifecycle.js';
+import { DisposableMap, DisposableStore, IDisposable, MutableDisposable } from '../../../base/common/lifecycle.js';
 import { asPromise } from '../../../base/common/async.js';
 import { ExtHostCommands } from './extHostCommands.js';
 import { MainContext, MainThreadSCMShape, SCMRawResource, SCMRawResourceSplice, SCMRawResourceSplices, IMainContext, ExtHostSCMShape, ICommandDto, MainThreadTelemetryShape, SCMGroupFeatures, SCMHistoryItemDto, SCMHistoryItemChangeDto, SCMHistoryItemRefDto, SCMActionButtonDto, SCMArtifactGroupDto, SCMArtifactDto } from './extHost.protocol.js';
@@ -75,7 +73,9 @@ function getHistoryItemIconDto(icon: vscode.Uri | { light: vscode.Uri; dark: vsc
 
 function toSCMHistoryItemDto(historyItem: vscode.SourceControlHistoryItem): SCMHistoryItemDto {
 	const authorIcon = getHistoryItemIconDto(historyItem.authorIcon);
-	const tooltip = MarkdownString.fromStrict(historyItem.tooltip);
+	const tooltip = Array.isArray(historyItem.tooltip)
+		? MarkdownString.fromMany(historyItem.tooltip)
+		: historyItem.tooltip ? MarkdownString.from(historyItem.tooltip) : undefined;
 
 	const references = historyItem.references?.map(r => ({
 		...r, icon: getHistoryItemIconDto(r.icon)
@@ -537,6 +537,8 @@ class ExtHostSourceControlResourceGroup implements vscode.SourceControlResourceG
 	dispose(): void {
 		this._disposed = true;
 		this._onDidDispose.fire();
+		this._onDidUpdateResourceStates.dispose();
+		this._onDidDispose.dispose();
 	}
 }
 
@@ -564,6 +566,42 @@ class ExtHostSourceControl implements vscode.SourceControl {
 
 	get rootUri(): vscode.Uri | undefined {
 		return this._rootUri;
+	}
+
+	private _activeRepositoryName: string | undefined;
+
+	get activeRepositoryName(): string | undefined {
+		checkProposedApiEnabled(this._extension, 'scmProviderOptions');
+		return this._activeRepositoryName;
+	}
+
+	set activeRepositoryName(activeRepositoryName: string | undefined) {
+		checkProposedApiEnabled(this._extension, 'scmProviderOptions');
+
+		if (this._activeRepositoryName === activeRepositoryName) {
+			return;
+		}
+
+		this._activeRepositoryName = activeRepositoryName;
+		this.#proxy.$updateSourceControl(this.handle, { activeRepositoryName: activeRepositoryName ?? null });
+	}
+
+	private _isHidden: boolean;
+
+	get isHidden(): boolean {
+		checkProposedApiEnabled(this._extension, 'scmProviderOptions');
+		return this._isHidden;
+	}
+
+	set isHidden(isHidden: boolean) {
+		checkProposedApiEnabled(this._extension, 'scmProviderOptions');
+
+		if (this._isHidden === isHidden) {
+			return;
+		}
+
+		this._isHidden = isHidden;
+		this._setHidden(this.handle, isHidden);
 	}
 
 	private _contextValue: string | undefined = undefined;
@@ -804,6 +842,8 @@ class ExtHostSourceControl implements vscode.SourceControl {
 	private readonly _onDidChangeSelection = new Emitter<boolean>();
 	readonly onDidChangeSelection = this._onDidChangeSelection.event;
 
+	private readonly _artifactCommandsDisposables = new DisposableMap<string /* artifact group */, DisposableStore>();
+
 	readonly handle: number = ExtHostSourceControl._handlePool++;
 
 	constructor(
@@ -815,9 +855,12 @@ class ExtHostSourceControl implements vscode.SourceControl {
 		private _label: string,
 		private _rootUri?: vscode.Uri,
 		_iconPath?: vscode.IconPath,
-		_parent?: ExtHostSourceControl
+		_isHidden?: boolean,
+		_parent?: ExtHostSourceControl,
+		private readonly _setHidden: (handle: number, isHidden: boolean) => void = () => { }
 	) {
 		this.#proxy = proxy;
+		this._isHidden = !!_isHidden;
 
 		const inputBoxDocumentUri = URI.from({
 			scheme: Schemas.vscodeSourceControl,
@@ -826,7 +869,7 @@ class ExtHostSourceControl implements vscode.SourceControl {
 		});
 
 		this._inputBox = new ExtHostSCMInputBox(_extension, _extHostDocuments, this.#proxy, this.handle, inputBoxDocumentUri);
-		this.#proxy.$registerSourceControl(this.handle, _parent?.handle, _id, _label, _rootUri, getHistoryItemIconDto(_iconPath), inputBoxDocumentUri);
+		this.#proxy.$registerSourceControl(this.handle, _parent?.handle, _id, _label, _rootUri, getHistoryItemIconDto(_iconPath), _isHidden, inputBoxDocumentUri);
 
 		this.onDidDisposeParent = _parent ? _parent.onDidDispose : Event.None;
 	}
@@ -845,6 +888,14 @@ class ExtHostSourceControl implements vscode.SourceControl {
 
 	@debounce(100)
 	eventuallyAddResourceGroups(): void {
+		this.addResourceGroups();
+	}
+
+	private addResourceGroups(): void {
+		if (this.createdResourceGroups.size === 0) {
+			return;
+		}
+
 		const groups: [number /*handle*/, string /*id*/, string /*label*/, SCMGroupFeatures, /*multiDiffEditorEnableViewChanges*/ boolean][] = [];
 		const splices: SCMRawResourceSplices[] = [];
 
@@ -880,6 +931,10 @@ class ExtHostSourceControl implements vscode.SourceControl {
 
 	@debounce(100)
 	eventuallyUpdateResourceStates(): void {
+		this.updateResourceStates();
+	}
+
+	private updateResourceStates(): void {
 		const splices: SCMRawResourceSplices[] = [];
 
 		this.updatedResourceGroups.forEach(group => {
@@ -899,6 +954,15 @@ class ExtHostSourceControl implements vscode.SourceControl {
 		this.updatedResourceGroups.clear();
 	}
 
+	/**
+	 * Sends the resource groups and resource states that are waiting to be sent right away,
+	 * for example before the source control is shown.
+	 */
+	flushResourceUpdates(): void {
+		this.addResourceGroups();
+		this.updateResourceStates();
+	}
+
 	getResourceGroup(handle: GroupHandle): ExtHostSourceControlResourceGroup | undefined {
 		return this._groups.get(handle);
 	}
@@ -908,16 +972,38 @@ class ExtHostSourceControl implements vscode.SourceControl {
 		this._onDidChangeSelection.fire(selected);
 	}
 
+	async provideArtifacts(group: string, token: CancellationToken): Promise<SCMArtifactDto[] | undefined> {
+		const providerDisposables = this._artifactProviderDisposable.value;
+		const artifacts = await this.artifactProvider?.provideArtifacts(group, token);
+		if (!providerDisposables || providerDisposables.isDisposed || token.isCancellationRequested) {
+			return undefined;
+		}
+
+		const commandsDisposables = new DisposableStore();
+		const artifactsDto = artifacts?.map(artifact => ({
+			...artifact,
+			icon: getHistoryItemIconDto(artifact.icon),
+			command: artifact.command ? this._commands.converter.toInternal(artifact.command, commandsDisposables) : undefined
+		}));
+
+		this._artifactCommandsDisposables.get(group)?.dispose();
+		this._artifactCommandsDisposables.set(group, commandsDisposables);
+
+		return artifactsDto;
+	}
+
 	dispose(): void {
 		this._acceptInputDisposables.dispose();
 		this._actionButtonDisposables.dispose();
 		this._statusBarDisposables.dispose();
 		this._historyProviderDisposable.dispose();
 		this._artifactProviderDisposable.dispose();
+		this._artifactCommandsDisposables.dispose();
 
 		this._groups.forEach(group => group.dispose());
 		this.#proxy.$unregisterSourceControl(this.handle);
 
+		this._onDidChangeSelection.dispose();
 		this._onDidDispose.fire();
 		this._onDidDispose.dispose();
 	}
@@ -983,7 +1069,34 @@ export class ExtHostSCM implements ExtHostSCMShape {
 		});
 	}
 
-	createSourceControl(extension: IExtensionDescription, id: string, label: string, rootUri: vscode.Uri | undefined, iconPath: vscode.IconPath | undefined, parent: vscode.SourceControl | undefined): vscode.SourceControl {
+	private readonly _pendingHidden = new Map<number, boolean>();
+
+	/**
+	 * Sends the visibility changes of the source controls made in the same tick together, so that
+	 * showing one source control and hiding another one is a single change of the views.
+	 */
+	private setSourceControlHidden(handle: number, isHidden: boolean): void {
+		const isScheduled = this._pendingHidden.size > 0;
+		this._pendingHidden.set(handle, isHidden);
+
+		if (!isScheduled) {
+			queueMicrotask(() => {
+				const changes = [...this._pendingHidden];
+				this._pendingHidden.clear();
+
+				// A source control that is shown has its resources before it appears
+				for (const [handle, isHidden] of changes) {
+					if (!isHidden) {
+						this._sourceControls.get(handle)?.flushResourceUpdates();
+					}
+				}
+
+				this._proxy.$setSourceControlsHidden(changes);
+			});
+		}
+	}
+
+	createSourceControl(extension: IExtensionDescription, id: string, label: string, rootUri: vscode.Uri | undefined, iconPath: vscode.IconPath | undefined, isHidden: boolean | undefined, parent: vscode.SourceControl | undefined): vscode.SourceControl {
 		this.logService.trace('ExtHostSCM#createSourceControl', extension.identifier.value, id, label, rootUri);
 
 		type TEvent = { extensionId: string };
@@ -997,12 +1110,30 @@ export class ExtHostSCM implements ExtHostSCMShape {
 		});
 
 		const parentSourceControl = parent ? Iterable.find(this._sourceControls.values(), s => s === parent) : undefined;
-		const sourceControl = new ExtHostSourceControl(extension, this._extHostDocuments, this._proxy, this._commands, id, label, rootUri, iconPath, parentSourceControl);
+		const sourceControl = new ExtHostSourceControl(extension, this._extHostDocuments, this._proxy, this._commands, id, label, rootUri, iconPath, isHidden, parentSourceControl, (handle, isHidden) => this.setSourceControlHidden(handle, isHidden));
 		this._sourceControls.set(sourceControl.handle, sourceControl);
 
 		const sourceControls = this._sourceControlsByExtension.get(extension.identifier) || [];
 		sourceControls.push(sourceControl);
 		this._sourceControlsByExtension.set(extension.identifier, sourceControls);
+
+		Event.once(sourceControl.onDidDispose)(() => {
+			this.logService.trace('ExtHostSCM#disposeSourceControl', extension.identifier.value, id, label, rootUri);
+
+			this._sourceControls.delete(sourceControl.handle);
+
+			const sourceControls = this._sourceControlsByExtension.get(extension.identifier);
+			if (sourceControls) {
+				const index = sourceControls.indexOf(sourceControl);
+				if (index !== -1) {
+					sourceControls.splice(index, 1);
+				}
+
+				if (sourceControls.length === 0) {
+					this._sourceControlsByExtension.delete(extension.identifier);
+				}
+			}
+		});
 
 		return sourceControl;
 	}
@@ -1104,6 +1235,9 @@ export class ExtHostSCM implements ExtHostSCMShape {
 
 	$setSelectedSourceControl(selectedSourceControlHandle: number | undefined): Promise<void> {
 		this.logService.trace('ExtHostSCM#$setSelectedSourceControl', selectedSourceControlHandle);
+		if (this._selectedSourceControlHandle === selectedSourceControlHandle) {
+			return Promise.resolve(undefined);
+		}
 
 		if (selectedSourceControlHandle !== undefined) {
 			this._sourceControls.get(selectedSourceControlHandle)?.setSelectionState(true);
@@ -1226,13 +1360,8 @@ export class ExtHostSCM implements ExtHostSCMShape {
 
 	async $provideArtifacts(sourceControlHandle: number, group: string, token: CancellationToken): Promise<SCMArtifactDto[] | undefined> {
 		try {
-			const artifactProvider = this._sourceControls.get(sourceControlHandle)?.artifactProvider;
-			const artifacts = await artifactProvider?.provideArtifacts(group, token);
-
-			return artifacts?.map(artifact => ({
-				...artifact,
-				icon: getHistoryItemIconDto(artifact.icon)
-			}));
+			const sourceControl = this._sourceControls.get(sourceControlHandle);
+			return sourceControl?.provideArtifacts(group, token);
 		}
 		catch (err) {
 			this.logService.error('ExtHostSCM#$provideArtifacts', err);

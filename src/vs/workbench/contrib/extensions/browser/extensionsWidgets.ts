@@ -22,11 +22,11 @@ import { IInstantiationService } from '../../../../platform/instantiation/common
 import { CountBadge } from '../../../../base/browser/ui/countBadge/countBadge.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IUserDataSyncEnablementService } from '../../../../platform/userDataSync/common/userDataSync.js';
-import { activationTimeIcon, errorIcon, infoIcon, installCountIcon, preReleaseIcon, privateExtensionIcon, ratingIcon, remoteIcon, sponsorIcon, starEmptyIcon, starFullIcon, starHalfIcon, syncIgnoredIcon, warningIcon } from './extensionsIcons.js';
+import { activationTimeIcon, errorIcon, infoIcon, installCountIcon, preReleaseIcon, privateExtensionIcon, ratingIcon, remoteIcon, restartRequiredIcon, sponsorIcon, starEmptyIcon, starFullIcon, starHalfIcon, syncIgnoredIcon, warningIcon } from './extensionsIcons.js';
 import { registerColor, textLinkForeground } from '../../../../platform/theme/common/colorRegistry.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { HoverPosition } from '../../../../base/browser/ui/hover/hoverWidget.js';
-import { createCommandUri, MarkdownString } from '../../../../base/common/htmlContent.js';
+import { createCommandUri, escapeUntrustedMarkdown, MarkdownString } from '../../../../base/common/htmlContent.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IExtensionService } from '../../../services/extensions/common/extensions.js';
 import { areSameExtensions } from '../../../../platform/extensionManagement/common/extensionManagementUtil.js';
@@ -76,6 +76,7 @@ export function onClick(element: HTMLElement, callback: () => void): IDisposable
 export class ExtensionIconWidget extends ExtensionWidget {
 
 	private readonly iconLoadingDisposable = this._register(new MutableDisposable());
+	private readonly iconErrorDisposable = this._register(new MutableDisposable());
 	private readonly element: HTMLElement;
 	private readonly iconElement: HTMLImageElement;
 	private readonly defaultIconElement: HTMLElement;
@@ -103,6 +104,7 @@ export class ExtensionIconWidget extends ExtensionWidget {
 		this.iconElement.src = '';
 		this.iconElement.style.display = 'none';
 		this.defaultIconElement.style.display = 'none';
+		this.iconErrorDisposable.clear();
 		this.iconLoadingDisposable.clear();
 	}
 
@@ -117,7 +119,7 @@ export class ExtensionIconWidget extends ExtensionWidget {
 				this.iconElement.style.display = 'inherit';
 				this.defaultIconElement.style.display = 'none';
 				this.iconUrl = this.extension.iconUrl;
-				this.iconLoadingDisposable.value = addDisposableListener(this.iconElement, 'error', () => {
+				this.iconErrorDisposable.value = addDisposableListener(this.iconElement, 'error', () => {
 					if (this.extension?.iconUrlFallback) {
 						this.iconElement.src = this.extension.iconUrlFallback;
 					} else {
@@ -128,7 +130,9 @@ export class ExtensionIconWidget extends ExtensionWidget {
 				this.iconElement.src = this.iconUrl;
 				if (!this.iconElement.complete) {
 					this.iconElement.style.visibility = 'hidden';
-					this.iconElement.onload = () => this.iconElement.style.visibility = 'inherit';
+					this.iconLoadingDisposable.value = addDisposableListener(this.iconElement, 'load', () => {
+						this.iconElement.style.visibility = 'inherit';
+					});
 				} else {
 					this.iconElement.style.visibility = 'inherit';
 				}
@@ -138,6 +142,7 @@ export class ExtensionIconWidget extends ExtensionWidget {
 			this.iconElement.style.display = 'none';
 			this.iconElement.src = '';
 			this.defaultIconElement.style.display = 'inherit';
+			this.iconErrorDisposable.clear();
 			this.iconLoadingDisposable.clear();
 		}
 	}
@@ -146,6 +151,12 @@ export class ExtensionIconWidget extends ExtensionWidget {
 export class InstallCountWidget extends ExtensionWidget {
 
 	private readonly disposables = this._register(new DisposableStore());
+
+	/**
+	 * Whether the small widget also shows the install count of installed extensions. The Extensions view only shows it for
+	 * extensions that aren't installed.
+	 */
+	showsInstalledExtensions = false;
 
 	constructor(
 		readonly container: HTMLElement,
@@ -170,7 +181,7 @@ export class InstallCountWidget extends ExtensionWidget {
 			return;
 		}
 
-		if (this.small && this.extension.state !== ExtensionState.Uninstalled) {
+		if (this.small && !this.showsInstalledExtensions && this.extension.state !== ExtensionState.Uninstalled) {
 			return;
 		}
 
@@ -220,6 +231,12 @@ export class RatingsWidget extends ExtensionWidget {
 	private containerHover: IManagedHover | undefined;
 	private readonly disposables = this._register(new DisposableStore());
 
+	/**
+	 * Whether the small widget also shows the rating of installed extensions. The Extensions view only shows it for
+	 * extensions that aren't installed.
+	 */
+	showsInstalledExtensions = false;
+
 	constructor(
 		readonly container: HTMLElement,
 		private small: boolean,
@@ -249,7 +266,7 @@ export class RatingsWidget extends ExtensionWidget {
 			return;
 		}
 
-		if (this.small && this.extension.state !== ExtensionState.Uninstalled) {
+		if (this.small && !this.showsInstalledExtensions && this.extension.state !== ExtensionState.Uninstalled) {
 			return;
 		}
 
@@ -695,6 +712,34 @@ export class SyncIgnoredWidget extends ExtensionWidget {
 	}
 }
 
+export class ExtensionRestartRequiredWidget extends ExtensionWidget {
+
+	private readonly disposables = this._register(new DisposableStore());
+
+	constructor(
+		private readonly container: HTMLElement,
+		@IHoverService private readonly hoverService: IHoverService,
+	) {
+		super();
+	}
+
+	render(): void {
+		this.disposables.clear();
+		this.container.innerText = '';
+
+		const runtimeState = this.extension?.runtimeState;
+		const reason = typeof runtimeState?.reason === 'string' ? runtimeState.reason : '';
+
+		// Only show "Restart Required" when the runtime state reason clearly indicates
+		// a restart or reload is needed, to avoid mislabeling other runtime actions.
+		if (runtimeState && /restart|reload/i.test(reason)) {
+			const element = append(this.container, $('span.extension-restart-required' + ThemeIcon.asCSSSelector(restartRequiredIcon)));
+			append(this.container, $('span.extension-restart-required-label', undefined, localize('restart required', "Restart Required")));
+			this.disposables.add(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), element, reason));
+		}
+	}
+}
+
 export class ExtensionRuntimeStatusWidget extends ExtensionWidget {
 
 	constructor(
@@ -747,6 +792,10 @@ export class ExtensionRuntimeStatusWidget extends ExtensionWidget {
 
 }
 
+function toHoverText(text: string): string {
+	return escapeUntrustedMarkdown(text).replace(/ /g, '&nbsp;');
+}
+
 export type ExtensionHoverOptions = {
 	position: () => HoverPosition;
 	readonly target: HTMLElement;
@@ -792,7 +841,16 @@ export class ExtensionHoverWidget extends ExtensionWidget {
 			},
 				this.options.target,
 				{
-					markdown: () => Promise.resolve(this.getHoverMarkdown()),
+					markdown: async () => {
+						// Recompute the status so any time-sensitive content (e.g. the
+						// delayed auto-update message) reflects the current time on each hover.
+						try {
+							await this.extensionStatusAction.recomputeStatus();
+						} catch (error) {
+							// Ignore: fall back to the last computed status.
+						}
+						return this.getHoverMarkdown();
+					},
 					markdownNotSupportedFallback: undefined
 				},
 				{
@@ -810,7 +868,7 @@ export class ExtensionHoverWidget extends ExtensionWidget {
 		}
 		const markdown = new MarkdownString('', { isTrusted: true, supportThemeIcons: true });
 
-		markdown.appendMarkdown(`**${this.extension.displayName}**`);
+		markdown.appendMarkdown(`**`).appendMarkdown(toHoverText(this.extension.displayName)).appendMarkdown(`**`);
 		if (semver.valid(this.extension.version)) {
 			markdown.appendMarkdown(`&nbsp;<span style="background-color:#8080802B;">**&nbsp;_v${this.extension.version}${(this.extension.isPreReleaseVersion ? ' (pre-release)' : '')}_**&nbsp;</span>`);
 		}
@@ -861,7 +919,7 @@ export class ExtensionHoverWidget extends ExtensionWidget {
 		}
 
 		if (this.extension.description) {
-			markdown.appendMarkdown(`${this.extension.description}`);
+			markdown.appendMarkdown(toHoverText(this.extension.description));
 			markdown.appendText(`\n`);
 		}
 
@@ -874,7 +932,7 @@ export class ExtensionHoverWidget extends ExtensionWidget {
 
 		if (this.extension.outdated) {
 			markdown.appendMarkdown(localize('updateRequired', "Latest version:"));
-			markdown.appendMarkdown(`&nbsp;<span style="background-color:#8080802B;">**&nbsp;_v${this.extension.latestVersion}_**&nbsp;</span>`);
+			markdown.appendMarkdown(`&nbsp;<span style="background-color:#8080802B;">**&nbsp;_v${escapeUntrustedMarkdown(this.extension.latestVersion)}_**&nbsp;</span>`);
 			markdown.appendText(`\n`);
 		}
 

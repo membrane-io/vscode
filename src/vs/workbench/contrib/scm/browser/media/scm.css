@@ -38,6 +38,7 @@
 	height: 100%;
 	align-items: center;
 	flex-flow: nowrap;
+	box-shadow: var(--vscode-shadow-sm);
 }
 
 .scm-view.hide-provider-counts .scm-provider > .count,
@@ -262,7 +263,7 @@
 }
 
 .scm-view .monaco-list-row .history-item .monaco-icon-label.history-item-current .label-description {
-	font-weight: 500;
+	font-weight: var(--vscode-fontWeight-semiBold);
 }
 
 .scm-view .monaco-list-row .history-item > .actions {
@@ -289,9 +290,105 @@
 	overflow: hidden;
 }
 
+.scm-view .scm-structural-change > .scm-structural-change-icon {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	width: var(--vscode-spacing-size160);
+	margin-right: var(--vscode-spacing-size60);
+}
+
+.scm-view .scm-structural-change > .name {
+	min-width: 0;
+}
+
+.scm-view .scm-structural-change > .scm-structural-change-metadata {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: var(--vscode-spacing-size60);
+	margin-left: var(--vscode-spacing-size60);
+}
+
+.scm-view .scm-structural-change-annotation {
+	font-size: var(--vscode-fontSize-label1);
+	white-space: nowrap;
+	opacity: 0.7;
+}
+
+.scm-view .scm-structural-change-status.added {
+	color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.scm-view .scm-structural-change-status.deleted {
+	color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+
+.scm-view .scm-structural-change-status.modified,
+.scm-view .scm-structural-change-status.renamed {
+	color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+/* Like the file badges in iconlabel.css, status letters are dimmed and use the selection foreground in a focused list. */
+.scm-view .scm-structural-change-status {
+	opacity: 0.75;
+}
+
+.scm-view .monaco-list:focus .monaco-list-row.selected .scm-structural-change-status {
+	color: inherit;
+}
+
+/*
+ * Center the final status letter and count digit on the trailing control column.
+ * See https://github.com/microsoft/vscode/issues/346073
+ */
 .scm-view .monaco-list-row .resource > .name > .monaco-icon-label::after,
-.scm-view .monaco-list-row .history-item-change > .label-container > .monaco-icon-label::after {
+.scm-view .monaco-list-row .resource > .name > .monaco-icon-label > .monaco-decoration-badge-content,
+.scm-view .monaco-list-row .history-item-change > .label-container > .monaco-icon-label::after,
+.scm-view .scm-structural-change-status,
+.scm-view .monaco-list-row .resource-group > .count {
 	margin-right: 3px;
+}
+
+.scm-view .monaco-list-row .resource-group > .count > .monaco-count-badge {
+	position: relative;
+	isolation: isolate;
+	min-width: 0;
+	padding-inline: calc((var(--vscode-spacing-size160) - 1ch) / 2);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Keep the minimum badge circular without shifting its centered text. */
+.scm-view .monaco-list-row .resource-group > .count > .monaco-count-badge::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	top: 0;
+	left: 50%;
+	transform: translateX(-50%);
+	height: 100%;
+	min-width: 100%;
+	aspect-ratio: 1;
+	border-radius: inherit;
+	background-color: var(--vscode-badge-background);
+	outline: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder);
+	outline-offset: calc(-1 * var(--vscode-strokeThickness));
+}
+
+.scm-view .monaco-list-row .resource > .name > .monaco-icon-label.monaco-decoration-text-badge::after,
+.scm-view .monaco-list-row .resource > .name > .monaco-icon-label > .monaco-decoration-badge-content,
+.scm-view .scm-structural-change-status {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	flex-shrink: 0;
+	min-width: var(--vscode-spacing-size160);
+	height: var(--vscode-spacing-size160);
+	margin-block: auto;
+	white-space: nowrap;
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
 }
 
 .scm-view .monaco-list-row .resource > .decoration-icon {
@@ -378,7 +475,11 @@
 }
 
 .scm-view .scm-editor-container .monaco-editor {
-	border-radius: 2px;
+	border-radius: 4px;
+}
+
+.scm-view .scm-editor-container .monaco-editor .overflow-guard {
+	border-radius: 4px;
 }
 
 .scm-view .scm-editor {
@@ -389,7 +490,7 @@
 	box-sizing: border-box;
 	border: 1px solid var(--vscode-input-border, transparent);
 	background-color: var(--vscode-input-background);
-	border-radius: 2px;
+	border-radius: 4px;
 }
 
 .scm-view .button-container {
@@ -585,62 +686,87 @@
 	white-space: nowrap;
 }
 
+.scm-repositories-view .scm-artifact .timestamp-container {
+	flex-shrink: 0;
+	margin-left: 2px;
+	margin-right: 4px;
+	opacity: 0.5;
+}
+
+.scm-repositories-view .scm-artifact .timestamp-container.duplicate {
+	height: 22px;
+	min-width: 6px;
+	border-left: 1px solid currentColor;
+	opacity: 0.25;
+
+	.timestamp {
+		display: none;
+	}
+}
+
+.scm-repositories-view .monaco-list .monaco-list-row:hover .scm-artifact .timestamp-container.duplicate {
+	border-left: 0;
+	opacity: 0.5;
+
+	.timestamp {
+		display: block;
+	}
+}
+
 /* History item hover */
 
-.monaco-hover.history-item-hover p:first-child {
+.monaco-hover.history-item-hover .history-item-hover-container > .rendered-markdown:first-child > p {
 	margin-top: 4px;
 }
 
-.monaco-hover.history-item-hover p:last-child {
+.monaco-hover.history-item-hover .history-item-hover-container > .rendered-markdown:last-child p {
 	margin-bottom: 2px !important;
 }
 
-.monaco-hover.history-item-hover p:last-child span:not(.codicon) {
+.monaco-hover.history-item-hover .history-item-hover-container > .rendered-markdown:last-child p span:not(.codicon) {
 	padding: 2px 0;
 }
 
-.monaco-hover.history-item-hover hr {
+.monaco-hover.history-item-hover .history-item-hover-container > .rendered-markdown hr {
 	margin-top: 4px;
 	margin-bottom: 4px;
 }
 
-.monaco-hover.history-item-hover hr + p {
+.monaco-hover.history-item-hover .history-item-hover-container > .rendered-markdown > p {
 	margin: 4px 0;
 }
 
-.monaco-hover.history-item-hover hr:nth-of-type(2):nth-last-of-type(2) + p {
+.monaco-hover.history-item-hover .history-item-hover-container > .history-item-hover-references > p {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px;
 }
 
-.monaco-hover.history-item-hover span:not(.codicon) {
+.monaco-hover.history-item-hover .history-item-hover-container > .history-item-hover-references > p > span {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.monaco-hover.history-item-hover .history-item-hover-container span:not(.codicon) {
 	margin-bottom: 0 !important;
 }
 
-.monaco-hover.history-item-hover p > span > span.codicon.codicon-git-branch {
+.monaco-hover.history-item-hover .history-item-hover-container p > span > span.codicon.codicon-git-branch {
 	font-size: 12px;
 	margin-bottom: 2px !important;
 }
 
-.monaco-hover.history-item-hover p > span > span.codicon.codicon-tag,
-.monaco-hover.history-item-hover p > span > span.codicon.codicon-target {
+.monaco-hover.history-item-hover .history-item-hover-container p > span > span.codicon.codicon-tag,
+.monaco-hover.history-item-hover .history-item-hover-container p > span > span.codicon.codicon-target {
 	font-size: 14px;
 	margin-bottom: 2px !important;
 }
 
-.monaco-hover.history-item-hover p > span > span.codicon.codicon-cloud {
+.monaco-hover.history-item-hover .history-item-hover-container p > span > span.codicon.codicon-cloud {
 	font-size: 14px;
 	margin-bottom: 1px !important;
-}
-
-.monaco-hover.history-item-hover .hover-row.status-bar .action {
-	display: flex;
-	align-items: center;
-}
-
-.monaco-hover.history-item-hover .hover-row.status-bar .action .codicon {
-	color: inherit;
 }
 
 /* Graph */

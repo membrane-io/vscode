@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { timeout } from '../../../base/common/async.js';
+import { RunOnceScheduler, timeout } from '../../../base/common/async.js';
 import { Disposable, IDisposable } from '../../../base/common/lifecycle.js';
 import { URI } from '../../../base/common/uri.js';
 import { logOnceWebWorkerWarning, IWebWorkerClient, Proxied } from '../../../base/common/worker/webWorker.js';
@@ -15,7 +15,7 @@ import { ITextModel } from '../../common/model.js';
 import * as languages from '../../common/languages.js';
 import { ILanguageConfigurationService } from '../../common/languages/languageConfigurationRegistry.js';
 import { EditorWorker } from '../../common/services/editorWebWorker.js';
-import { DiffAlgorithmName, IEditorWorkerService, ILineChange, IUnicodeHighlightsResult } from '../../common/services/editorWorker.js';
+import { DiffAlgorithmName, IEditorWorkerService, ILineChange, IStringDiffOptions, IStringEditFromDiff, IUnicodeHighlightsResult } from '../../common/services/editorWorker.js';
 import { IModelService } from '../../common/services/model.js';
 import { ITextResourceConfigurationService } from '../../common/services/textResourceConfiguration.js';
 import { isNonEmptyArray } from '../../../base/common/arrays.js';
@@ -37,6 +37,7 @@ import { EditorWorkerHost } from '../../common/services/editorWorkerHost.js';
 import { StringEdit } from '../../common/core/edits/stringEdit.js';
 import { OffsetRange } from '../../common/core/ranges/offsetRange.js';
 import { FileAccess } from '../../../base/common/network.js';
+import { isCompletionsEnabledWithTextResourceConfig } from '../../common/services/completionsEnablement.js';
 
 /**
  * Stop the worker if it was not needed for 5 min.
@@ -58,6 +59,12 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 
 	declare readonly _serviceBrand: undefined;
 
+	public static readonly workerDescriptor = new WebWorkerDescriptor({
+		esmModuleLocation: () => FileAccess.asBrowserUri('vs/editor/common/services/editorWebWorkerMain.js'),
+		esmModuleLocationBundler: () => new URL('../../common/services/editorWebWorkerMain.ts?esm', import.meta.url),
+		label: 'editorWorkerService'
+	});
+
 	private readonly _modelService: IModelService;
 	private readonly _workerManager: WorkerManager;
 	private readonly _logService: ILogService;
@@ -73,13 +80,7 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 		super();
 		this._modelService = modelService;
 
-		const workerDescriptor = new WebWorkerDescriptor({
-			esmModuleLocation: () => FileAccess.asBrowserUri('vs/editor/common/services/editorWebWorkerMain.js'),
-			esmModuleLocationBundler: () => new URL('../../common/services/editorWebWorkerMain.ts?worker', import.meta.url),
-			label: 'editorWorkerService'
-		});
-
-		this._workerManager = this._register(new WorkerManager(workerDescriptor, this._modelService, this._webWorkerService));
+		this._workerManager = this._register(new WorkerManager(EditorWorkerService.workerDescriptor, this._modelService, this._webWorkerService));
 		this._logService = logService;
 
 		// register default link-provider and default completions-provider
@@ -93,12 +94,9 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 				return links && { links };
 			}
 		}));
-		this._register(languageFeaturesService.completionProvider.register('*', new WordBasedCompletionItemProvider(this._workerManager, configurationService, this._modelService, this._languageConfigurationService, this._logService)));
+		this._register(languageFeaturesService.completionProvider.register('*', new WordBasedCompletionItemProvider(this._workerManager, configurationService, this._modelService, this._languageConfigurationService, this._logService, languageFeaturesService)));
 	}
 
-	public override dispose(): void {
-		super.dispose();
-	}
 
 	public canComputeUnicodeHighlights(uri: URI): boolean {
 		return canSyncModel(this._modelService, uri);
@@ -109,9 +107,9 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 		return worker.$computeUnicodeHighlights(uri.toString(), options, range);
 	}
 
-	public async computeDiff(original: URI, modified: URI, options: IDocumentDiffProviderOptions, algorithm: DiffAlgorithmName): Promise<IDocumentDiff | null> {
+	public async computeDiff(original: URI, modified: URI, options: IDocumentDiffProviderOptions, algorithm: DiffAlgorithmName, verify?: boolean): Promise<IDocumentDiff | null> {
 		const worker = await this._workerWithResources([original, modified], /* forceLargeModels */true);
-		const result = await worker.$computeDiff(original.toString(), modified.toString(), options, algorithm);
+		const result = await worker.$computeDiff(original.toString(), modified.toString(), options, algorithm, verify);
 		if (!result) {
 			return null;
 		}
@@ -119,6 +117,8 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 		const diff: IDocumentDiff = {
 			identical: result.identical,
 			quitEarly: result.quitEarly,
+			validity: result.validity,
+			fallback: result.fallback,
 			changes: toLineRangeMappings(result.changes),
 			moves: result.moves.map(m => new MovedText(
 				new LineRangeMapping(new LineRange(m[0], m[1]), new LineRange(m[2], m[3])),
@@ -191,14 +191,18 @@ export class EditorWorkerService extends Disposable implements IEditorWorkerServ
 		}
 	}
 
-	public async computeStringEditFromDiff(original: string, modified: string, options: { maxComputationTimeMs: number }, algorithm: DiffAlgorithmName): Promise<StringEdit> {
+	public async computeStringEditFromDiff(original: string, modified: string, options: IStringDiffOptions, algorithm: DiffAlgorithmName): Promise<StringEdit> {
+		return (await this.computeStringEditFromDiffWithMetadata(original, modified, options, algorithm)).edit;
+	}
+
+	public async computeStringEditFromDiffWithMetadata(original: string, modified: string, options: IStringDiffOptions, algorithm: DiffAlgorithmName): Promise<IStringEditFromDiff> {
 		try {
 			const worker = await this._workerWithResources([]);
-			const edit = await worker.$computeStringDiff(original, modified, options, algorithm);
-			return StringEdit.fromJson(edit);
+			const result = await worker.$computeStringDiff(original, modified, options, algorithm);
+			return { edit: StringEdit.fromJson(result.edit), isCoarse: result.isCoarse };
 		} catch (e) {
 			onUnexpectedError(e);
-			return StringEdit.replace(OffsetRange.ofLength(original.length), modified); // approximation
+			return { edit: StringEdit.replace(OffsetRange.ofLength(original.length), modified), isCoarse: true };
 		}
 	}
 
@@ -263,7 +267,8 @@ class WordBasedCompletionItemProvider implements languages.CompletionItemProvide
 		configurationService: ITextResourceConfigurationService,
 		modelService: IModelService,
 		private readonly languageConfigurationService: ILanguageConfigurationService,
-		private readonly logService: ILogService
+		private readonly logService: ILogService,
+		private readonly languageFeaturesService: ILanguageFeaturesService,
 	) {
 		this._workerManager = workerManager;
 		this._configurationService = configurationService;
@@ -272,10 +277,16 @@ class WordBasedCompletionItemProvider implements languages.CompletionItemProvide
 
 	async provideCompletionItems(model: ITextModel, position: Position): Promise<languages.CompletionList | undefined> {
 		type WordBasedSuggestionsConfig = {
-			wordBasedSuggestions?: 'off' | 'currentDocument' | 'matchingDocuments' | 'allDocuments';
+			wordBasedSuggestions?: 'off' | 'currentDocument' | 'matchingDocuments' | 'allDocuments' | 'offWithInlineSuggestions';
 		};
 		const config = this._configurationService.getValue<WordBasedSuggestionsConfig>(model.uri, position, 'editor');
 		if (config.wordBasedSuggestions === 'off') {
+			return undefined;
+		}
+
+		if (config.wordBasedSuggestions === 'offWithInlineSuggestions'
+			&& this.languageFeaturesService.inlineCompletionsProvider.has(model)
+			&& isCompletionsEnabledWithTextResourceConfig(this._configurationService, model.uri, model.getLanguageId())) {
 			return undefined;
 		}
 
@@ -353,7 +364,13 @@ class WorkerManager extends Disposable {
 		const stopWorkerInterval = this._register(new WindowIntervalTimer());
 		stopWorkerInterval.cancelAndSet(() => this._checkStopIdleWorker(), Math.round(STOP_WORKER_DELTA_TIME_MS / 2), mainWindow);
 
-		this._register(this._modelService.onModelRemoved(_ => this._checkStopEmptyWorker()));
+		// check once per burst of removals, `getModels` is O(n) and many models can be disposed at once
+		const checkStopEmptyWorker = this._register(new RunOnceScheduler(() => this._checkStopEmptyWorker(), 0));
+		this._register(this._modelService.onModelRemoved(_ => {
+			if (this._editorWorkerClient && !checkStopEmptyWorker.isScheduled()) {
+				checkStopEmptyWorker.schedule();
+			}
+		}));
 	}
 
 	public override dispose(): void {

@@ -122,8 +122,8 @@ function createServerHost(
 			}
 			const scriptPath = combinePaths(root, moduleName);
 			try {
-				// Dynamically import the script using the constructed path
-				// This assumes the script is accessible via your web server and is correctly set up to be imported as a module
+				// MEMBRANE: the Membrane TS plugin is bundled into tsserver.web.js, because vscode web does not
+				// support the typescriptServerPlugins extension setting.
 				return { module: membraneTsPlugin, error: undefined };
 			} catch (e) {
 				return { module: undefined, error: new Error(`Could not load plugin from ${scriptPath}`) };

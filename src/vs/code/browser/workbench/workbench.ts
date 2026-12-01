@@ -29,6 +29,10 @@ type Writeable<T> = { -readonly [P in keyof T]: T[P] };
 
 
 (async function () {
+	// This script running at all means the page scripts were not blocked or rewritten.
+	// eslint-disable-next-line eslint-js/no-restricted-syntax
+	mainWindow.document.getElementById('vscode-startup-fallback')?.remove();
+
 	// create workbench
 	let config: Writeable<IWorkbenchConstructionOptions>;
 
@@ -120,7 +124,7 @@ type Writeable<T> = { -readonly [P in keyof T]: T[P] };
 		{
 			id: 'membrane.getLaunchParams',
 			handler: () => {
-				// eslint-disable-next-line no-restricted-syntax
+				// eslint-disable-next-line eslint-js/no-restricted-syntax
 				const meta = mainWindow.document.querySelector(
 					'meta[name="membrane-launch-params"]',
 				) as HTMLMetaElement;
@@ -163,7 +167,7 @@ type Writeable<T> = { -readonly [P in keyof T]: T[P] };
 	};
 
 
-	// eslint-disable-next-line no-restricted-syntax
+	// eslint-disable-next-line eslint-js/no-restricted-syntax
 	const domElement = window.vscodeTargetContainer || document.body;
 	create(domElement, config);
 })();

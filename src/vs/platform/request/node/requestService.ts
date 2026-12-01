@@ -6,13 +6,13 @@
 import type * as http from 'http';
 import type * as https from 'https';
 import { parse as parseUrl } from 'url';
-import { Promises } from '../../../base/common/async.js';
+import { Promises, timeout } from '../../../base/common/async.js';
 import { streamToBufferReadableStream } from '../../../base/common/buffer.js';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { CancellationError, getErrorMessage } from '../../../base/common/errors.js';
 import * as streams from '../../../base/common/stream.js';
 import { isBoolean, isNumber } from '../../../base/common/types.js';
-import { IRequestContext, IRequestOptions } from '../../../base/parts/request/common/request.js';
+import { IHeaders, IRequestContext, IRequestOptions } from '../../../base/parts/request/common/request.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { INativeEnvironmentService } from '../../environment/common/environment.js';
 import { getResolvedShellEnv } from '../../shell/node/shellEnv.js';
@@ -20,6 +20,27 @@ import { ILogService } from '../../log/common/log.js';
 import { AbstractRequestService, AuthInfo, Credentials, IRequestService, systemCertificatesNodeDefault } from '../common/request.js';
 import { Agent, getProxyAgent } from './proxy.js';
 import { createGunzip } from 'zlib';
+
+const TRANSIENT_ERROR_CODES = new Set([
+	'EAI_AGAIN',     // DNS lookup timed out
+	'ECONNREFUSED',  // Connection refused by server
+	'EHOSTDOWN',     // Host is down
+	'EHOSTUNREACH',  // No route to host
+	'ENETDOWN',      // Network is down
+	'ENETUNREACH',   // Network is unreachable
+	'EPROTO'         // Protocol error (TLS/SSL handshake failure)
+]);
+
+const IDEMPOTENT_HTTP_METHODS_REGEX = /^(GET|HEAD|OPTIONS)$/i;
+const ORIGIN_CREDENTIAL_HEADERS = new Set(['authorization', 'cookie', 'cookie2']);
+
+function isTransientError(error: unknown): boolean {
+	if (error instanceof Error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return !!code && TRANSIENT_ERROR_CODES.has(code);
+	}
+	return false;
+}
 
 export interface IRawRequestFunction {
 	(options: http.RequestOptions, callback?: (res: http.IncomingMessage) => void): http.ClientRequest;
@@ -152,14 +173,83 @@ async function getNodeRequest(options: IRequestOptions): Promise<IRawRequestFunc
 	return module.request;
 }
 
+function resolveRedirectTarget(currentUrl: string, location: string): { url: string; crossOrigin: boolean } | undefined {
+	try {
+		const current = new URL(currentUrl);
+		const target = new URL(location, current);
+		if (target.protocol === 'http:' || target.protocol === 'https:') {
+			return { url: target.toString(), crossOrigin: current.origin !== target.origin };
+		}
+	} catch {
+		// An invalid redirect is returned to the caller without following it.
+	}
+	return undefined;
+}
+
+function stripRedirectHeaders(headers: IHeaders | undefined, crossOrigin: boolean, removeBody: boolean): IHeaders | undefined {
+	if (!headers || (!crossOrigin && !removeBody)) {
+		return headers;
+	}
+	const result: IHeaders = {};
+	for (const name of Object.keys(headers)) {
+		const normalizedName = name.toLowerCase();
+		if (crossOrigin && ORIGIN_CREDENTIAL_HEADERS.has(normalizedName)) {
+			continue;
+		}
+		switch (normalizedName) {
+			case 'content-type':
+			case 'content-encoding':
+			case 'content-language':
+			case 'content-location':
+			case 'content-length':
+			case 'origin':
+				if (removeBody) {
+					continue;
+				}
+				break;
+		}
+		result[name] = headers[name];
+	}
+	return result;
+}
+
 export async function nodeRequest(options: NodeRequestOptions, token: CancellationToken): Promise<IRequestContext> {
+	const maxRetries = 3;
+	let lastError: Error | undefined;
+	const isIdempotent = IDEMPOTENT_HTTP_METHODS_REGEX.test(options.type || 'GET');
+
+	for (let attempt = 1; attempt <= maxRetries; attempt++) {
+		try {
+			return await nodeRequestAttempt(options, token);
+		} catch (error) {
+			lastError = error as Error;
+			if (error instanceof CancellationError) {
+				throw error;
+			}
+
+			if (!isIdempotent || !isTransientError(error) || attempt === maxRetries) {
+				throw error;
+			}
+
+			await timeout(100 * attempt, token);
+		}
+	}
+
+	throw lastError;
+}
+
+async function nodeRequestAttempt(options: NodeRequestOptions, token: CancellationToken): Promise<IRequestContext> {
 	return Promises.withAsyncBody<IRequestContext>(async (resolve, reject) => {
 		const endpoint = parseUrl(options.url!);
+		const hasOriginCredentials = !!endpoint.auth || options.user !== undefined || options.password !== undefined
+			|| Object.keys(options.headers ?? {}).some(name => ORIGIN_CREDENTIAL_HEADERS.has(name.toLowerCase()));
+		const manualRedirects = !options.isChromiumNetwork || isNumber(options.followRedirects) || hasOriginCredentials;
+		const followRedirects = isNumber(options.followRedirects) ? options.followRedirects : options.isChromiumNetwork ? 20 : 3;
 		const rawRequest = options.getRawRequest
 			? options.getRawRequest(options)
 			: await getNodeRequest(options);
 
-		const opts: https.RequestOptions & { cache?: 'default' | 'no-store' | 'reload' | 'no-cache' | 'force-cache' | 'only-if-cached' } = {
+		const opts: https.RequestOptions & { cache?: 'default' | 'no-store' | 'reload' | 'no-cache' | 'force-cache' | 'only-if-cached'; redirect?: 'manual'; url?: string } = {
 			hostname: endpoint.hostname,
 			port: endpoint.port ? parseInt(endpoint.port) : (endpoint.protocol === 'https:' ? 443 : 80),
 			protocol: endpoint.protocol,
@@ -178,14 +268,38 @@ export async function nodeRequest(options: NodeRequestOptions, token: Cancellati
 			opts.cache = 'no-store';
 		}
 
-		const req = rawRequest(opts, (res: http.IncomingMessage) => {
-			const followRedirects: number = isNumber(options.followRedirects) ? options.followRedirects : 3;
-			if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && followRedirects > 0 && res.headers['location']) {
+		if (options.isChromiumNetwork) {
+			if (manualRedirects) {
+				opts.redirect = 'manual';
+			}
+			// Electron reparses Node-style paths as URLs, which changes leading double slashes.
+			opts.url = options.url;
+		}
+
+		const followRedirect = (statusCode: number | undefined, location: string | undefined, method = options.type): boolean => {
+			const target = statusCode && statusCode >= 300 && statusCode < 400 && followRedirects > 0 && location
+				? resolveRedirectTarget(options.url!, location)
+				: undefined;
+			if (target) {
+				const removeBody = method !== (options.type || 'GET') && (method === 'GET' || method === 'HEAD');
 				nodeRequest({
 					...options,
-					url: res.headers['location'],
-					followRedirects: followRedirects - 1
+					url: target.url,
+					type: method,
+					data: removeBody ? undefined : options.data,
+					followRedirects: followRedirects - 1,
+					headers: stripRedirectHeaders(options.headers, target.crossOrigin, removeBody),
+					user: target.crossOrigin ? undefined : options.user,
+					password: target.crossOrigin ? undefined : options.password
 				}, token).then(resolve, reject);
+				return true;
+			}
+			return false;
+		};
+
+		const req = rawRequest(opts, (res: http.IncomingMessage) => {
+			if (!options.isChromiumNetwork && followRedirect(res.statusCode, res.headers['location'])) {
+				res.resume();
 			} else {
 				let stream: streams.ReadableStreamEvents<Uint8Array> = res;
 
@@ -203,6 +317,16 @@ export async function nodeRequest(options: NodeRequestOptions, token: Cancellati
 		});
 
 		req.on('error', reject);
+
+		if (options.isChromiumNetwork && manualRedirects) {
+			req.on('redirect', (statusCode: number, method: string, redirectUrl: string, headers: IHeaders) => {
+				// Abort synchronously so Chromium cannot follow with the original credentials.
+				req.abort();
+				if (!followRedirect(statusCode, redirectUrl, method)) {
+					resolve({ res: { statusCode, headers }, stream: streams.emptyStream() });
+				}
+			});
+		}
 
 		// Handle timeout
 		if (options.timeout) {
@@ -238,10 +362,15 @@ export async function nodeRequest(options: NodeRequestOptions, token: Cancellati
 
 		req.end();
 
-		token.onCancellationRequested(() => {
+		const cancellationListener = token.onCancellationRequested(() => {
+			cancellationListener.dispose();
 			req.abort();
 
 			reject(new CancellationError());
 		});
+
+		req.on('response', () => cancellationListener.dispose());
+		req.on('error', () => cancellationListener.dispose());
+		req.on('abort', () => cancellationListener.dispose());
 	});
 }

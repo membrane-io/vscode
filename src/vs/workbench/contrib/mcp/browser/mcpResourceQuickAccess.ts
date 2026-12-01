@@ -19,19 +19,20 @@ import { INotificationService } from '../../../../platform/notification/common/n
 import { DefaultQuickAccessFilterValue, IQuickAccessProvider, IQuickAccessProviderRunOptions } from '../../../../platform/quickinput/common/quickAccess.js';
 import { IQuickInputService, IQuickPick, IQuickPickItem, IQuickPickSeparator } from '../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
-import { IViewsService } from '../../../services/views/common/viewsService.js';
+import { IChatViewHostService } from '../../chat/browser/chatViewHost.js';
 import { IChatWidgetService } from '../../chat/browser/chat.js';
-import { IChatAttachmentResolveService } from '../../chat/browser/chatAttachmentResolveService.js';
-import { IChatRequestVariableEntry } from '../../chat/common/chatVariableEntries.js';
+import { IChatAttachmentResolveService } from '../../chat/browser/attachments/chatAttachmentResolveService.js';
+import { IChatRequestVariableEntry } from '../../chat/common/attachments/chatVariableEntries.js';
 import { IMcpResource, IMcpResourceTemplate, IMcpServer, IMcpService, isMcpResourceTemplate, McpCapability, McpConnectionState, McpResourceURI } from '../common/mcpTypes.js';
 import { McpIcons } from '../common/mcpIcons.js';
-import { IUriTemplateVariable } from '../common/uriTemplate.js';
+import { IUriTemplateVariable } from '../../../../base/common/uriTemplate.js';
 import { openPanelChatAndGetWidget } from './openPanelChatAndGetWidget.js';
 import { LinkedList } from '../../../../base/common/linkedList.js';
-import { ChatContextPickAttachment } from '../../chat/browser/chatContextPickService.js';
+import { ChatContextPickAttachment } from '../../chat/browser/attachments/chatContextPickService.js';
+import { asArray } from '../../../../base/common/arrays.js';
 
 export class McpResourcePickHelper extends Disposable {
-	private _resources = observableValue<{ picks: Map<IMcpServer, (IMcpResourceTemplate | IMcpResource)[]>; isBusy: boolean }>(this, { picks: new Map(), isBusy: false });
+	private _resources = observableValue<{ picks: Map<IMcpServer, (IMcpResourceTemplate | IMcpResource)[]>; isBusy: boolean }>(this, { picks: new Map(), isBusy: true });
 	private _pickItemsStack: LinkedList<{ server: IMcpServer; resources: (IMcpResource | IMcpResourceTemplate)[] }> = new LinkedList();
 	private _inDirectory = observableValue<undefined | { server: IMcpServer; resources: (IMcpResource | IMcpResourceTemplate)[] }>(this, undefined);
 	public static sep(server: IMcpServer): IQuickPickSeparator {
@@ -124,10 +125,11 @@ export class McpResourcePickHelper extends Disposable {
 	 * When returning true, statefully updates the picker state to display directory contents.
 	 */
 	public async navigate(resource: IMcpResource | IMcpResourceTemplate, server: IMcpServer): Promise<boolean> {
-		const uri = await this.toURI(resource);
-		if (!uri) {
+		if (isMcpResourceTemplate(resource)) {
 			return false;
 		}
+
+		const uri = resource.uri;
 		let stat: IFileStat | undefined = undefined;
 		try {
 			stat = await this._fileService.resolve(uri, { resolveMetadata: false });
@@ -296,7 +298,9 @@ export class McpResourcePickHelper extends Disposable {
 			input.items = items;
 		};
 
-		let changeCancellation = store.add(new CancellationTokenSource());
+		let changeCancellation = new CancellationTokenSource();
+		store.add(toDisposable(() => changeCancellation.dispose(true)));
+
 		const getCompletionItems = () => {
 			const inputValue = input.value;
 			let promise = completions.get(inputValue);
@@ -336,8 +340,7 @@ export class McpResourcePickHelper extends Disposable {
 			store.add(input.onDidChangeValue(value => {
 				input.busy = true;
 				changeCancellation.dispose(true);
-				store.delete(changeCancellation);
-				changeCancellation = store.add(new CancellationTokenSource());
+				changeCancellation = new CancellationTokenSource();
 				getCompletionItemsScheduler.cancel();
 				setItems(value);
 
@@ -459,7 +462,7 @@ export abstract class AbstractMcpResourceAccessPick {
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@IChatWidgetService protected readonly _chatWidgetService: IChatWidgetService,
-		@IViewsService private readonly _viewsService: IViewsService,
+		@IChatViewHostService private readonly _chatViewHostService: IChatViewHostService,
 	) {
 	}
 
@@ -512,8 +515,8 @@ export abstract class AbstractMcpResourceAccessPick {
 				if (attachment instanceof Promise) {
 					attachment.then(async a => {
 						if (a !== 'noop') {
-							const widget = await openPanelChatAndGetWidget(this._viewsService, this._chatWidgetService);
-							widget?.attachmentModel.addContext(a);
+							const widget = await openPanelChatAndGetWidget(this._chatViewHostService);
+							widget?.attachmentModel.addContext(...asArray(a));
 						}
 						picker.hide();
 					});
@@ -562,10 +565,10 @@ export class McpResourceQuickPick extends AbstractMcpResourceAccessPick {
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IEditorService editorService: IEditorService,
 		@IChatWidgetService chatWidgetService: IChatWidgetService,
-		@IViewsService viewsService: IViewsService,
+		@IChatViewHostService chatViewHostService: IChatViewHostService,
 		@IQuickInputService private readonly _quickInputService: IQuickInputService,
 	) {
-		super(scopeTo, instantiationService, editorService, chatWidgetService, viewsService);
+		super(scopeTo, instantiationService, editorService, chatWidgetService, chatViewHostService);
 	}
 
 	public async pick(token = CancellationToken.None) {
@@ -588,9 +591,9 @@ export class McpResourceQuickAccess extends AbstractMcpResourceAccessPick implem
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IEditorService editorService: IEditorService,
 		@IChatWidgetService chatWidgetService: IChatWidgetService,
-		@IViewsService viewsService: IViewsService
+		@IChatViewHostService chatViewHostService: IChatViewHostService
 	) {
-		super(undefined, instantiationService, editorService, chatWidgetService, viewsService);
+		super(undefined, instantiationService, editorService, chatWidgetService, chatViewHostService);
 	}
 
 	provide(picker: IQuickPick<IQuickPickItem, { useSeparators: true }>, token: CancellationToken, runOptions?: IQuickAccessProviderRunOptions): IDisposable {

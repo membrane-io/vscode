@@ -127,7 +127,7 @@ export class TerminalService extends Disposable implements ITerminalService {
 		// No-op
 	}
 
-	focusInstance(instance: ITerminalInstance): void {
+	async focusInstance(instance: ITerminalInstance): Promise<void> {
 		// No-op
 	}
 
@@ -148,6 +148,10 @@ export class TerminalService extends Disposable implements ITerminalService {
 	}
 
 	async showBackgroundTerminal(instance: ITerminalInstance, suppressSetActive?: boolean): Promise<void> {
+		// No-op
+	}
+
+	moveToBackground(instance: ITerminalInstance): void {
 		// No-op
 	}
 

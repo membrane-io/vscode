@@ -83,4 +83,12 @@ export class TerminalProfileService extends Disposable implements ITerminalProfi
 		return undefined;
 	}
 
+	registerInternalContributedProfile(profile: IExtensionTerminalProfile): IDisposable {
+		return { dispose: () => { } };
+	}
+
+	overrideDefaultProfile(extensionIdentifier: string, id: string): IDisposable {
+		return { dispose: () => { } };
+	}
+
 }
