@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IMarkdownString } from '../../../../base/common/htmlContent.js';
 import { localize } from '../../../../nls.js';
 import { IConfirmation, IConfirmationResult, IInputResult, ICheckbox, IInputElement, ICustomDialogOptions, IInput, AbstractDialogHandler, DialogType, IPrompt, IAsyncPromptResult } from '../../../../platform/dialogs/common/dialogs.js';
 import { ILayoutService } from '../../../../platform/layout/browser/layoutService.js';
@@ -14,6 +15,11 @@ import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
 import { fromNow } from '../../../../base/common/date.js';
+
+// MEMBRANE: upstream allows markdown in the detail of a dialog. Gaze shows the text of the detail.
+function detailText(detail: string | IMarkdownString | undefined): string | undefined {
+	return typeof detail === 'string' ? detail : detail?.value;
+}
 
 export class MembraneDialogHandler extends AbstractDialogHandler {
 
@@ -31,7 +37,7 @@ export class MembraneDialogHandler extends AbstractDialogHandler {
 
 		const buttons = this.getPromptButtons(prompt);
 
-		const { button, checkboxChecked } = await this.doShow(prompt.type, prompt.message, buttons, prompt.detail, prompt.cancelButton ? buttons.length - 1 : -1 /* Disabled */, prompt.checkbox, undefined, typeof prompt?.custom === 'object' ? prompt.custom : undefined);
+		const { button, checkboxChecked } = await this.doShow(prompt.type, prompt.message, buttons, detailText(prompt.detail), prompt.cancelButton ? buttons.length - 1 : -1 /* Disabled */, prompt.checkbox, undefined, typeof prompt?.custom === 'object' ? prompt.custom : undefined);
 
 		return this.getPromptResult(prompt, button, checkboxChecked);
 	}
@@ -41,7 +47,7 @@ export class MembraneDialogHandler extends AbstractDialogHandler {
 
 		const buttons = this.getConfirmationButtons(confirmation);
 
-		const { button, checkboxChecked } = await this.doShow(confirmation.type ?? 'question', confirmation.message, buttons, confirmation.detail, buttons.length - 1, confirmation.checkbox, undefined, typeof confirmation?.custom === 'object' ? confirmation.custom : undefined);
+		const { button, checkboxChecked } = await this.doShow(confirmation.type ?? 'question', confirmation.message, buttons, detailText(confirmation.detail), buttons.length - 1, confirmation.checkbox, undefined, typeof confirmation?.custom === 'object' ? confirmation.custom : undefined);
 
 		return { confirmed: button === 0, checkboxChecked };
 	}
@@ -51,7 +57,7 @@ export class MembraneDialogHandler extends AbstractDialogHandler {
 
 		const buttons = this.getInputButtons(input);
 
-		const { button, checkboxChecked, values } = await this.doShow(input.type ?? 'question', input.message, buttons, input.detail, buttons.length - 1, input?.checkbox, input.inputs, typeof input.custom === 'object' ? input.custom : undefined);
+		const { button, checkboxChecked, values } = await this.doShow(input.type ?? 'question', input.message, buttons, detailText(input.detail), buttons.length - 1, input?.checkbox, input.inputs, typeof input.custom === 'object' ? input.custom : undefined);
 
 		return { confirmed: button === 0, checkboxChecked, values };
 	}
@@ -113,6 +119,7 @@ export class MembraneDialogHandler extends AbstractDialogHandler {
 					buttonSeparator: undefined,
 					buttonSecondaryBackground: undefined,
 					buttonSecondaryHoverBackground: undefined,
+					buttonSecondaryBorder: undefined,
 					buttonSecondaryForeground: undefined,
 					buttonBorder: undefined
 				},

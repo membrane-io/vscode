@@ -12,6 +12,7 @@ import { IContextMenuService } from '../../../platform/contextview/browser/conte
 import { IKeybindingService } from '../../../platform/keybinding/common/keybinding.js';
 import { IInstantiationService } from '../../../platform/instantiation/common/instantiation.js';
 import { IThemeService } from '../../../platform/theme/common/themeService.js';
+import { ICommandService } from '../../../platform/commands/common/commands.js';
 import { SIDE_BAR_TITLE_FOREGROUND, SIDE_BAR_TITLE_BORDER, SIDE_BAR_FOREGROUND, SIDE_BAR_DRAG_AND_DROP_BACKGROUND, ACTIVITY_BAR_BADGE_BACKGROUND, ACTIVITY_BAR_BADGE_FOREGROUND, ACTIVITY_BAR_TOP_FOREGROUND, ACTIVITY_BAR_TOP_ACTIVE_BORDER, ACTIVITY_BAR_TOP_INACTIVE_FOREGROUND, ACTIVITY_BAR_TOP_DRAG_AND_DROP_BORDER } from '../../../workbench/common/theme.js';
 import { agentsPanelForeground } from '../../../workbench/contrib/sessions/common/theme.js';
 import { INotificationService } from '../../../platform/notification/common/notification.js';
@@ -105,6 +106,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
 		@IHoverService hoverService: IHoverService,
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IThemeService themeService: IThemeService,
+		@ICommandService commandService: ICommandService,
 		@IViewDescriptorService viewDescriptorService: IViewDescriptorService,
 		@IContextKeyService contextKeyService: IContextKeyService,
 		@IExtensionService extensionService: IExtensionService,
@@ -132,6 +134,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
 			hoverService,
 			instantiationService,
 			themeService,
+			commandService,
 			viewDescriptorService,
 			contextKeyService,
 			extensionService,

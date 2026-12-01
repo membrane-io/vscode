@@ -243,4 +243,12 @@ export class MobileActionWidgetService extends Disposable implements IActionWidg
 		this.hide(true);
 		super.dispose();
 	}
+
+	// MEMBRANE: the fork adds these members to `IActionWidgetService` for its commands. The mobile
+	// widget has no keyboard list, so they do nothing.
+	focusPrevious(): void { }
+
+	focusNext(): void { }
+
+	acceptSelected(_preview?: boolean): void { }
 }

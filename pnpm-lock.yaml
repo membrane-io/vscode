@@ -732,8 +732,8 @@ importers:
   extensions:
     dependencies:
       typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
+        specifier: npm:@membrane/typescript@5.9.3-1
+        version: '@membrane/typescript@5.9.3-1'
     devDependencies:
       '@parcel/watcher':
         specifier: ^2.5.6
@@ -741,6 +741,9 @@ importers:
       esbuild:
         specifier: 0.28.1
         version: 0.28.1
+      events:
+        specifier: ^3.3.0
+        version: 3.3.0
       minimatch:
         specifier: ^3.1.5
         version: 3.1.5
@@ -3972,6 +3975,11 @@ packages:
   '@malept/cross-spawn-promise@1.1.1':
     resolution: {integrity: sha512-RTBGWL5FWQcg9orDOCcp4LvItNzUPcyEU9bwaeJX0rJ1IQxzucC48Y0/sQLp/g6t99IQgAlGIaesJS+gTn7tVQ==}
     engines: {node: '>= 10'}
+
+  '@membrane/typescript@5.9.3-1':
+    resolution: {integrity: sha512-+IgJh5wHcDsBRVz8grA4I4W39C6A16DHMARkat7i2+yV3xwsey4WMJhVVnAokB+BnhsQTjAhjEldy0YNYeG3yA==}
+    engines: {node: '>=14.17'}
+    hasBin: true
 
   '@mermaid-js/layout-tidy-tree@1.0.1':
     resolution: {integrity: sha512-suZgFgQQHYuAxiEiNVgPJwOoXi/keXV6DghCL3rT4K9DmX7xYQ2XZI2suiBVs/fj1gn/OoXIWB2DFSmeY7trvw==}
@@ -14524,6 +14532,8 @@ snapshots:
   '@malept/cross-spawn-promise@1.1.1':
     dependencies:
       cross-spawn: 7.0.6
+
+  '@membrane/typescript@5.9.3-1': {}
 
   '@mermaid-js/layout-tidy-tree@1.0.1(mermaid@12.2.0)':
     dependencies:

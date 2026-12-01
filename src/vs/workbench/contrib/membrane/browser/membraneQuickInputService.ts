@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { observableValue } from '../../../../base/common/observable.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
@@ -20,7 +21,7 @@ import {
 	IQuickInputButton,
 	IQuickInputHideEvent,
 	IQuickInputService,
-	IQuickInputToggle,
+	QuickInputAlignment,
 	IQuickNavigateConfiguration,
 	IQuickPick,
 	IQuickPickDidAcceptEvent,
@@ -73,7 +74,6 @@ abstract class MembraneQuickInputBase extends Disposable implements IQuickInput 
 	contextKey: string | undefined;
 	busy = false;
 	ignoreFocusOut = false;
-	toggles: IQuickInputToggle[] | undefined;
 
 	show(): void {
 		this.visible = true;
@@ -367,6 +367,14 @@ export class MembraneQuickInputService extends Disposable implements IQuickInput
 	readonly onHide = this._onHide.event;
 
 	currentQuickInput: IQuickInput | undefined;
+
+	// MEMBRANE: upstream added `alignment` and `withQuickInputAnchor`. Gaze places the quick input, so
+	// the alignment stays at the top and an anchor changes nothing.
+	readonly alignment = observableValue<QuickInputAlignment>('membraneQuickInputAlignment', 'top');
+
+	withQuickInputAnchor<T>(_anchor: IQuickInput['anchor'], _anchorPosition: IQuickInput['anchorPosition'], operation: () => Promise<T>): Promise<T> {
+		return operation();
+	}
 
 	constructor(
 		@IInstantiationService _instantiationService: IInstantiationService,

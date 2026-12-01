@@ -170,6 +170,8 @@ function getEntryPointsForTarget(target: BuildTarget): string[] {
 				...workerEntryPoints,
 				...webOnlyEntryPoints,
 				'vs/workbench/workbench.web.main.internal', // web workbench only (no browser shell)
+				// MEMBRANE: the IDE loads this entry. It calls `create()` with the Membrane configuration.
+				'vs/code/browser/workbench/workbench',
 				...keyboardMapEntryPoints,
 			];
 		case 'mobile':
@@ -205,6 +207,8 @@ function getCssBundleEntryPointsForTarget(target: BuildTarget): Set<string> {
 			return new Set([
 				'vs/workbench/workbench.web.main.internal',
 				'vs/sessions/sessions.web.main.internal',
+				// MEMBRANE: see `getEntryPointsForTarget`.
+				'vs/code/browser/workbench/workbench',
 			]);
 		case 'mobile':
 			return new Set([mobileEntryPoint]);

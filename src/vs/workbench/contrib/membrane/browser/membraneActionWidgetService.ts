@@ -92,7 +92,8 @@ function serializeItems(
 			id,
 			kind: item.kind,
 			label: item.label,
-			description: item.description,
+			// MEMBRANE: upstream allows markdown here. Gaze shows the text of the description.
+			description: typeof item.description === 'string' ? item.description : item.description?.value,
 			keybinding: item.keybinding?.getLabel() ?? undefined,
 			disabled: item.disabled,
 			icon: item.group?.icon?.id,
@@ -256,6 +257,54 @@ export class MembraneActionWidgetService extends Disposable implements IActionWi
 			return;
 		}
 		this.finishSession(didCancel ?? true);
+	}
+
+	// MEMBRANE: upstream added the members below to `IActionWidgetService`. Gaze draws the list, so
+	// each member changes the session and sends an update to gaze.
+
+	updateItems<T>(items: readonly IActionListItem<T>[], focusItemId?: string): void {
+		const session = this.activeSession;
+		if (!session) {
+			return;
+		}
+		session.items = items as readonly IActionListItem<unknown>[];
+		session.liveItems.clear();
+		serializeItems(session.items, session.liveItems);
+		session.focusableIndices = focusableIndices(session.items);
+		const byId = focusItemId === undefined ? -1 : this.indexOfItemId(focusItemId);
+		const kept = session.focusableIndices.includes(session.focusedIndex) ? session.focusedIndex : session.focusableIndices[0] ?? 0;
+		this.setFocusedIndex(byId >= 0 ? byId : kept);
+	}
+
+	getFocusedElement<T>(): IActionListItem<T> | undefined {
+		const session = this.activeSession;
+		return session?.items[session.focusedIndex] as IActionListItem<T> | undefined;
+	}
+
+	focusItemById(itemId: string): void {
+		const index = this.indexOfItemId(itemId);
+		if (index >= 0) {
+			this.setFocusedIndex(index);
+		}
+	}
+
+	collapseSection(): void {
+		// Gaze shows each item of the list, so a section does not collapse.
+	}
+
+	expandSection(): void {
+		// Gaze shows each item of the list, so a section does not expand.
+	}
+
+	setFilter(_value: string, focusItemId?: string): void {
+		// Gaze filters the list itself. The item to focus still applies.
+		if (focusItemId !== undefined) {
+			this.focusItemById(focusItemId);
+		}
+	}
+
+	private indexOfItemId(itemId: string): number {
+		return this.activeSession?.items.findIndex(item => (item.item as { id?: string } | undefined)?.id === itemId) ?? -1;
 	}
 
 	private setFocusedIndex(index: number): void {

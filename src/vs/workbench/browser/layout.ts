@@ -2552,7 +2552,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			Parts.AUXILIARYBAR_PART,
 			Parts.PANEL_PART,
 			Parts.STATUSBAR_PART,
-			Parts.BANNER_PART
+			Parts.BANNER_PART,
+			Parts.CHAT_PART
 		];
 		// If trying to show a part that should be force-hidden, ignore it
 		if (MEMBRANE_FORCE_HIDDEN_PARTS.includes(part) && !hidden) {
