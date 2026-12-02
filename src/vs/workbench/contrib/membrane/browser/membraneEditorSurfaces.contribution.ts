@@ -15,6 +15,7 @@ import { EditorActivation } from '../../../../platform/editor/common/editor.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { EditorResourceAccessor } from '../../../common/editor.js';
+import { EditorInput } from '../../../common/editor/editorInput.js';
 import { setMembraneGroupResolver } from '../../../services/editor/common/editorGroupFinder.js';
 import { IContentPart, IEditorGroup, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
@@ -113,9 +114,36 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		if (this.surfaces.get(id) !== surface || surface.uri.toString() !== resource.toString()) {
 			return; // the surface closed or opened another file while it waited
 		}
-		// The page opens a file in a surface when gaze shows a tile. The focus stays where the user put it,
-		// so the active editor of VS Code changes only when the user clicks into a surface.
-		await this.editorService.openEditor({ resource, options: { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE } }, surface.part.activeGroup);
+		// Gaze does not show the main part. An editor of the same file in the main part closes, so the file
+		// shows in one place. When that editor was the active editor of VS Code, the editor of the surface
+		// becomes the active editor: the code lenses, the review and the selection actions follow it.
+		const mainEditors = this.mainPartEditorsOf(resource);
+		const wasActive = mainEditors.some(({ group, editor }) => group === this.editorGroupsService.activeGroup && group.activeEditor === editor);
+		// Else the page opens a file in a surface when gaze shows a tile. The focus stays where the user put
+		// it, so the active editor of VS Code changes only when the user clicks into a surface.
+		await this.editorService.openEditor({
+			resource,
+			options: wasActive
+				? { pinned: true, activation: EditorActivation.ACTIVATE }
+				: { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE },
+		}, surface.part.activeGroup);
+		for (const { group, editor } of mainEditors) {
+			// The surface shows the same model, so a file with changes closes with no question.
+			await group.closeEditor(editor, { preserveFocus: true });
+		}
+	}
+
+	/** The editors of the main part that show `resource`, with their groups. */
+	private mainPartEditorsOf(resource: URI): { group: IEditorGroup; editor: EditorInput }[] {
+		const editors: { group: IEditorGroup; editor: EditorInput }[] = [];
+		for (const group of this.editorGroupsService.mainPart.groups) {
+			for (const editor of group.editors) {
+				if (EditorResourceAccessor.getCanonicalUri(editor)?.toString() === resource.toString()) {
+					editors.push({ group, editor });
+				}
+			}
+		}
+		return editors;
 	}
 
 	/** Wait until the file service has a provider for the scheme of `resource`. */
