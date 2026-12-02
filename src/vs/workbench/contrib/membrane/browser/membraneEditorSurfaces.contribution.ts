@@ -10,6 +10,7 @@
 import { mainWindow } from '../../../../base/browser/window.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
+import { EditorActivation } from '../../../../platform/editor/common/editor.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IContentPart, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
@@ -18,8 +19,10 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 export interface IMembraneEditorSurfaces {
 	/** Make a surface in `container`, and open `uri` in it when it is given. */
 	create(id: string, container: HTMLElement, uri?: string): void;
-	/** Open `uri` in the surface `id`. */
+	/** Open `uri` in the surface `id`. The surface does not take the focus. */
 	open(id: string, uri: string): Promise<void>;
+	/** Give the focus to the editor of the surface `id`. */
+	focus(id: string): void;
 	/** Lay out the surface `id` at the size of its container. */
 	layout(id: string): void;
 	/** Close the surface `id`. */
@@ -48,6 +51,7 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		const api: IMembraneEditorSurfaces = {
 			create: (id, container, uri) => this.create(id, container, uri),
 			open: (id, uri) => this.open(id, uri),
+			focus: id => this.focus(id),
 			layout: id => this.layout(id),
 			close: id => this.close(id),
 			ids: () => [...this.surfaces.keys()],
@@ -74,7 +78,13 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		if (!surface) {
 			return;
 		}
-		await this.editorService.openEditor({ resource: URI.parse(uri), options: { pinned: true } }, surface.part.activeGroup);
+		// The page opens a file in a surface when gaze shows a tile. The focus stays where the user put it,
+		// so the active editor of VS Code changes only when the user clicks into a surface.
+		await this.editorService.openEditor({ resource: URI.parse(uri), options: { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE } }, surface.part.activeGroup);
+	}
+
+	private focus(id: string): void {
+		this.surfaces.get(id)?.part.activeGroup.focus();
 	}
 
 	private layout(id: string): void {
