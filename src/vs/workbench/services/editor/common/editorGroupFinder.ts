@@ -3,10 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { URI } from '../../../../base/common/uri.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { EditorActivation } from '../../../../platform/editor/common/editor.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
-import { EditorInputWithOptions, isEditorInputWithOptions, IUntypedEditorInput, isEditorInput, EditorInputCapabilities } from '../../../common/editor.js';
+import { EditorInputWithOptions, isEditorInputWithOptions, IUntypedEditorInput, isEditorInput, EditorInputCapabilities, EditorResourceAccessor } from '../../../common/editor.js';
 import { EditorInput } from '../../../common/editor/editorInput.js';
 import { IEditorGroup, GroupsOrder, preferredSideBySideGroupDirection, IEditorGroupsService, IModalEditorPart, IEditorGroupsContainer, getWindowMainPart } from './editorGroupsService.js';
 import { AUX_WINDOW_GROUP, AUX_WINDOW_GROUP_TYPE, MODAL_GROUP, MODAL_GROUP_TYPE, PreferredGroup, SIDE_GROUP, USE_MODAL_EDITOR_SETTING, UseModalEditorMode } from './editorService.js';
@@ -101,6 +103,23 @@ function handleGroupActivation(group: IEditorGroup, editor: EditorInputWithOptio
 	}
 
 	return [group, activation];
+}
+
+// MEMBRANE: the group for an editor of `resource` that a caller opens with no group, or undefined
+// to use the active group.
+let membraneGroupResolver: ((resource: URI) => IEditorGroup | undefined) | undefined;
+
+/**
+ * MEMBRANE: set the function that gives the group for an editor that a caller opens with no group.
+ * The editor surfaces set it. Dispose the result to remove the function.
+ */
+export function setMembraneGroupResolver(resolver: (resource: URI) => IEditorGroup | undefined): IDisposable {
+	membraneGroupResolver = resolver;
+	return toDisposable(() => {
+		if (membraneGroupResolver === resolver) {
+			membraneGroupResolver = undefined;
+		}
+	});
 }
 
 function doFindGroup(input: EditorInputWithOptions | IUntypedEditorInput, preferredGroup: PreferredGroup | undefined, editorGroupService: IEditorGroupsService, groupsContainer: IEditorGroupsContainer, configurationService: IConfigurationService): Promise<IEditorGroup> | IEditorGroup {
@@ -217,6 +236,13 @@ function doFindGroup(input: EditorInputWithOptions | IUntypedEditorInput, prefer
 	if (!group && configurationService.getValue<UseModalEditorMode>(USE_MODAL_EDITOR_SETTING) === 'all') {
 		group = editorGroupService.createModalEditorPart(options?.modal)
 			.then(part => part.activeGroup);
+	}
+
+	// MEMBRANE: an editor surface shows the files of one program. The surfaces choose the group of
+	// an editor that a caller opens with no group.
+	if (!group && membraneGroupResolver) {
+		const resource = EditorResourceAccessor.getCanonicalUri(editor);
+		group = resource ? membraneGroupResolver(resource) : undefined;
 	}
 
 	// Fallback to active group if target not valid but avoid

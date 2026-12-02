@@ -8,17 +8,24 @@
 // one workbench: one extension host, one TypeScript server and one set of models.
 
 import { mainWindow } from '../../../../base/browser/window.js';
+import { Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
 import { EditorActivation } from '../../../../platform/editor/common/editor.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import { IContentPart, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
+import { EditorResourceAccessor } from '../../../common/editor.js';
+import { setMembraneGroupResolver } from '../../../services/editor/common/editorGroupFinder.js';
+import { IContentPart, IEditorGroup, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 
 /** The API of the editor surfaces on the window, for the page that holds the workbench. */
 export interface IMembraneEditorSurfaces {
-	/** Make a surface in `container`, and open `uri` in it when it is given. */
-	create(id: string, container: HTMLElement, uri?: string): void;
+	/**
+	 * Make a surface in `container`, and open `uri` in it when it is given. The surface calls
+	 * `onDidChangeFile` when its editor shows another file, for example after a go to definition.
+	 */
+	create(id: string, container: HTMLElement, uri?: string, onDidChangeFile?: (uri: string) => void): void;
 	/** Open `uri` in the surface `id`. The surface does not take the focus. */
 	open(id: string, uri: string): Promise<void>;
 	/** Give the focus to the editor of the surface `id`. */
@@ -35,6 +42,16 @@ interface ISurface {
 	readonly part: IContentPart;
 	readonly container: HTMLElement;
 	readonly disposables: DisposableStore;
+	/** The file that the editor of the surface shows. */
+	uri: URI | undefined;
+}
+
+/** The scheme of the files of the programs. Each surface shows the files of one program. */
+const PROGRAM_SCHEME = 'memfs';
+
+/** The program of a file of a program: the first folder of its path, for example `hello-world`. */
+function programOf(resource: URI): string | undefined {
+	return resource.scheme === PROGRAM_SCHEME ? resource.path.split('/')[1] : undefined;
 }
 
 class MembraneEditorSurfaces extends Disposable implements IWorkbenchContribution {
@@ -46,10 +63,12 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 	constructor(
 		@IEditorGroupsService private readonly editorGroupsService: IEditorGroupsService,
 		@IEditorService private readonly editorService: IEditorService,
+		@IFileService private readonly fileService: IFileService,
 	) {
 		super();
+		this._register(setMembraneGroupResolver(resource => this.groupFor(resource)));
 		const api: IMembraneEditorSurfaces = {
-			create: (id, container, uri) => this.create(id, container, uri),
+			create: (id, container, uri, onDidChangeFile) => this.create(id, container, uri, onDidChangeFile),
 			open: (id, uri) => this.open(id, uri),
 			focus: id => this.focus(id),
 			layout: id => this.layout(id),
@@ -60,13 +79,21 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		this._register({ dispose: () => { for (const id of [...this.surfaces.keys()]) { this.close(id); } } });
 	}
 
-	private create(id: string, container: HTMLElement, uri?: string): void {
+	private create(id: string, container: HTMLElement, uri?: string, onDidChangeFile?: (uri: string) => void): void {
 		this.close(id);
 		const disposables = new DisposableStore();
 		// Gaze draws the file tabs of a program, so a surface shows no tabs.
 		const part = this.editorGroupsService.createEditorPart({ container, label: id, partOptions: { showTabs: 'none' } });
+		const surface: ISurface = { part, container, disposables, uri: uri ? URI.parse(uri) : undefined };
 		disposables.add(part.onWillClose(() => this.surfaces.delete(id)));
-		this.surfaces.set(id, { part, container, disposables });
+		disposables.add(part.activeGroup.onDidActiveEditorChange(() => {
+			const resource = EditorResourceAccessor.getCanonicalUri(part.activeGroup.activeEditor);
+			if (resource && resource.toString() !== surface.uri?.toString()) {
+				surface.uri = resource;
+				onDidChangeFile?.(resource.toString());
+			}
+		}));
+		this.surfaces.set(id, surface);
 		this.layout(id);
 		if (uri) {
 			void this.open(id, uri);
@@ -74,13 +101,49 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 	}
 
 	private async open(id: string, uri: string): Promise<void> {
+		const resource = URI.parse(uri);
 		const surface = this.surfaces.get(id);
 		if (!surface) {
 			return;
 		}
+		surface.uri = resource;
+		// After a reload, the page opens the surfaces before the extension registers the file system of
+		// the programs. Without a provider, VS Code makes an editor that cannot load the file.
+		await this.whenProvider(resource);
+		if (this.surfaces.get(id) !== surface || surface.uri.toString() !== resource.toString()) {
+			return; // the surface closed or opened another file while it waited
+		}
 		// The page opens a file in a surface when gaze shows a tile. The focus stays where the user put it,
 		// so the active editor of VS Code changes only when the user clicks into a surface.
-		await this.editorService.openEditor({ resource: URI.parse(uri), options: { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE } }, surface.part.activeGroup);
+		await this.editorService.openEditor({ resource, options: { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE } }, surface.part.activeGroup);
+	}
+
+	/** Wait until the file service has a provider for the scheme of `resource`. */
+	private async whenProvider(resource: URI): Promise<void> {
+		// This activates the extension that declares `onFileSystem:<scheme>`.
+		if (await this.fileService.canHandleResource(resource)) {
+			return;
+		}
+		await Event.toPromise(Event.filter(this.fileService.onDidChangeFileSystemProviderRegistrations, event => event.added && event.scheme === resource.scheme));
+	}
+
+	/**
+	 * The group for an editor of `resource` that a caller opens with no group, for example the extension
+	 * or a go to definition: the group of the surface that shows the program of the file. A file of a
+	 * program with no surface goes to the main part, and gaze opens a tile for its program. Another file
+	 * goes to the active group.
+	 */
+	private groupFor(resource: URI): IEditorGroup | undefined {
+		const program = programOf(resource);
+		if (!program || this.surfaces.size === 0) {
+			return undefined;
+		}
+		for (const surface of this.surfaces.values()) {
+			if (surface.uri && programOf(surface.uri) === program) {
+				return surface.part.activeGroup;
+			}
+		}
+		return this.editorGroupsService.mainPart.activeGroup;
 	}
 
 	private focus(id: string): void {

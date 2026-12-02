@@ -851,14 +851,15 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
 			},
 			[LayoutSettings.SHADOWS]: {
 				'type': 'boolean',
-				'default': true,
+				// MEMBRANE: Set default to false
+				'default': false,
 				'description': localize('shadows', "Controls whether shadow effects are shown around the side panels and other workbench elements.")
 			},
 			[LayoutSettings.MODERN_UI]: {
 				'type': 'boolean',
-				'default': true,
+				// MEMBRANE: Set default to false, with no experiment that can change it
+				'default': false,
 				'description': localize('modernUI', "Controls whether the Modern UI Update is enabled. When on, the side bars and bottom panel are shown as floating cards with rounded corners and gaps, and a set of refreshed workbench styles is applied, matching the Agents window design."),
-				experiment: { mode: 'auto' },
 			},
 			[LayoutSettings.MODERN_UI_UPPERCASE_VIEW_HEADERS]: {
 				'type': 'boolean',

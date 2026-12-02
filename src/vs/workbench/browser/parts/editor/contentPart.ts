@@ -125,7 +125,10 @@ export class ContentPart extends EditorPart implements IContentPart {
 		// Then merge remaining into the main part of its window, unless
 		// this is that part: then into the main part
 		const windowMainPart = this.editorPartsView.getWindowMainPart(this.windowId);
-		if (!this.mergeGroupsToMainPart(windowMainPart === this ? this.editorPartsView.mainPart : windowMainPart)) {
+		// MEMBRANE: the owner closes a part when its tile closes. The editors that ask before they close (a
+		// file with changes that are not saved) go to the main part with their models, but the focus and
+		// the active editor stay where they are.
+		if (!this.mergeGroupsToMainPart(windowMainPart === this ? this.editorPartsView.mainPart : windowMainPart, { preserveFocus: true })) {
 			return false; // do not close when editors could not be merged back
 		}
 
