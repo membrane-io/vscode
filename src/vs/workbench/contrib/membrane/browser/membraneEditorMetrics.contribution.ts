@@ -3,26 +3,29 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { isCodeEditor, ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { EditorOption } from '../../../../editor/common/config/editorOptions.js';
 
-// Sends editor metrics to gaze so that it can render overlays attached to code constructs
+// Sends the metrics of each visible text editor to gaze, so that gaze can draw its overlays (the code
+// lenses, the review buttons) over each editor surface. Each report holds the URI of the file of its editor,
+// and gaze keeps the last report of each file.
 export class MembraneEditorMetricsContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.membraneEditorMetrics';
 
-	private readonly _currentEditorDisposables = this._register(new DisposableStore());
+	/** The listeners of each visible code editor. */
+	private readonly _editors = this._register(new DisposableMap<ICodeEditor, DisposableStore>());
 
 	constructor(
 		@IEditorService private readonly editorService: IEditorService,
 	) {
 		super();
-		this._setupMetricsListener();
-		this._register(this.editorService.onDidActiveEditorChange(() => this._setupMetricsListener()));
+		this._syncEditors();
+		this._register(this.editorService.onDidVisibleEditorsChange(() => this._syncEditors()));
 	}
 
 	private _sendMetricsSync(metrics: object | null): void {
@@ -34,28 +37,34 @@ export class MembraneEditorMetricsContribution extends Disposable implements IWo
 		}));
 	}
 
-	private _setupMetricsListener(): void {
-		this._currentEditorDisposables.clear();
-
-		const activeControl = this.editorService.activeTextEditorControl;
-		if (!activeControl || !isCodeEditor(activeControl)) {
-			return;
+	/** Listen to each visible code editor, and stop the listeners of each editor that is not visible. */
+	private _syncEditors(): void {
+		const visible = new Set(this.editorService.visibleTextEditorControls.filter(isCodeEditor));
+		for (const editor of [...this._editors.keys()]) {
+			if (!visible.has(editor)) {
+				this._editors.deleteAndDispose(editor);
+			}
 		}
+		for (const editor of visible) {
+			if (!this._editors.has(editor)) {
+				this._editors.set(editor, this._listen(editor));
+			}
+		}
+	}
 
-		const sendMetrics = () => {
-			const metrics = this._gatherMetrics(activeControl);
-			this._sendMetricsSync(metrics);
-		};
-
+	private _listen(editor: ICodeEditor): DisposableStore {
+		const store = new DisposableStore();
+		const sendMetrics = () => this._sendMetricsSync(this._gatherMetrics(editor));
 		sendMetrics();
-
-		this._currentEditorDisposables.add(activeControl.onDidScrollChange(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidChangeViewZones(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidLayoutChange(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidChangeHiddenAreas(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidChangeConfiguration(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidChangeCursorSelection(sendMetrics));
-		this._currentEditorDisposables.add(activeControl.onDidChangeModelContent(sendMetrics));
+		store.add(editor.onDidChangeModel(sendMetrics));
+		store.add(editor.onDidScrollChange(sendMetrics));
+		store.add(editor.onDidChangeViewZones(sendMetrics));
+		store.add(editor.onDidLayoutChange(sendMetrics));
+		store.add(editor.onDidChangeHiddenAreas(sendMetrics));
+		store.add(editor.onDidChangeConfiguration(sendMetrics));
+		store.add(editor.onDidChangeCursorSelection(sendMetrics));
+		store.add(editor.onDidChangeModelContent(sendMetrics));
+		return store;
 	}
 
 	private _gatherMetrics(editor: ICodeEditor) {
