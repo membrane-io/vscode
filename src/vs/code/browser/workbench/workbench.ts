@@ -157,6 +157,12 @@ type Writeable<T> = { -readonly [P in keyof T]: T[P] };
 		'editor.scrollbar.verticalScrollbarSize': 6,
 		'editor.scrollbar.horizontalScrollbarSize': 6,
 		'vim.useSystemClipboard': true,
+		// Membrane has its own agent. This setting hides the chat, the Copilot setup and the other AI entry points.
+		'chat.disableAIFeatures': true,
+		// Do not show the VS Code onboarding tours and tips.
+		'onboarding.enabled': false,
+		// A double-click next to a bracket or a quote selects a word, not the content of the block.
+		'editor.doubleClickSelectsBlock': false,
 		// High print width so Prettier does not wrap JSX or TSX lines.
 		'[javascriptreact]': {
 			'prettier.printWidth': 10000,
