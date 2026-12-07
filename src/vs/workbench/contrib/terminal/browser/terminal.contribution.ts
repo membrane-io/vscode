@@ -13,6 +13,8 @@ import { TerminalEditorService } from './terminalEditorService.js';
 import { TerminalGroupService } from './terminalGroupService.js';
 import { TerminalProfileService } from './terminalProfileService.js';
 import { TerminalLogService } from '../../../../platform/terminal/common/terminalLogService.js';
+import { IAgentHostTerminalService } from './agentHostTerminalService.js';
+import { MembraneNullAgentHostTerminalService } from './membraneNullAgentHostTerminalService.js';
 
 // Register services
 registerSingleton(ITerminalLogService, TerminalLogService, InstantiationType.Delayed);
@@ -21,3 +23,5 @@ registerSingleton(ITerminalEditorService, TerminalEditorService, InstantiationTy
 registerSingleton(ITerminalGroupService, TerminalGroupService, InstantiationType.Delayed);
 registerSingleton(ITerminalInstanceService, TerminalInstanceService, InstantiationType.Delayed);
 registerSingleton(ITerminalProfileService, TerminalProfileService, InstantiationType.Delayed);
+// The agent host contributions of the chat inject this service. Membrane does not use the agent host.
+registerSingleton(IAgentHostTerminalService, MembraneNullAgentHostTerminalService, InstantiationType.Delayed);
