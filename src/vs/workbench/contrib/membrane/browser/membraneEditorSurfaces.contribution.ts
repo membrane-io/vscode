@@ -148,11 +148,14 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 
 	/** Wait until the file service has a provider for the scheme of `resource`. */
 	private async whenProvider(resource: URI): Promise<void> {
+		// The listener starts before the check, so a registration while the check runs is not missed.
+		const registered = Event.toPromise(Event.filter(this.fileService.onDidChangeFileSystemProviderRegistrations, event => event.added && event.scheme === resource.scheme));
 		// This activates the extension that declares `onFileSystem:<scheme>`.
 		if (await this.fileService.canHandleResource(resource)) {
+			registered.cancel();
 			return;
 		}
-		await Event.toPromise(Event.filter(this.fileService.onDidChangeFileSystemProviderRegistrations, event => event.added && event.scheme === resource.scheme));
+		await registered;
 	}
 
 	/**
