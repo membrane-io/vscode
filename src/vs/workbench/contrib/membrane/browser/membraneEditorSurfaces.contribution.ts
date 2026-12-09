@@ -47,12 +47,15 @@ interface ISurface {
 	uri: URI | undefined;
 }
 
-/** The scheme of the files of the programs. Each surface shows the files of one program. */
-const PROGRAM_SCHEME = 'memfs';
+/**
+ * The schemes of the files of the programs: the files (`memfs`) and their earlier versions
+ * (`historyfs`). Each surface shows the files of one program.
+ */
+const PROGRAM_SCHEMES = ['memfs', 'historyfs'];
 
 /** The program of a file of a program: the first folder of its path, for example `hello-world`. */
 function programOf(resource: URI): string | undefined {
-	return resource.scheme === PROGRAM_SCHEME ? resource.path.split('/')[1] : undefined;
+	return PROGRAM_SCHEMES.includes(resource.scheme) ? resource.path.split('/')[1] : undefined;
 }
 
 class MembraneEditorSurfaces extends Disposable implements IWorkbenchContribution {
@@ -160,14 +163,19 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 
 	/**
 	 * The group for an editor of `resource` that a caller opens with no group, for example the extension
-	 * or a go to definition: the group of the surface that shows the program of the file. A file of a
-	 * program with no surface goes to the main part, and gaze opens a tile for its program. Another file
-	 * goes to the active group.
+	 * or a go to definition: the group of the surface of the program of the file. The id of a surface is
+	 * the name of its program. A surface can show a file of another program, so a match by the id comes
+	 * before a match by the file that a surface shows. A file of a program with no surface goes to the
+	 * main part, and gaze opens a tile for its program. Another file goes to the active group.
 	 */
 	private groupFor(resource: URI): IEditorGroup | undefined {
 		const program = programOf(resource);
 		if (!program || this.surfaces.size === 0) {
 			return undefined;
+		}
+		const own = this.surfaces.get(program);
+		if (own) {
+			return own.part.activeGroup;
 		}
 		for (const surface of this.surfaces.values()) {
 			if (surface.uri && programOf(surface.uri) === program) {
