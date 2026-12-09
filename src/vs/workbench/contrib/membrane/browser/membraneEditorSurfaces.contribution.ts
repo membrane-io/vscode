@@ -238,9 +238,11 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 			return null;
 		}
 		const program = programOf(input.resource);
-		const target = !sideBySide
-			? from.part.activeGroup
-			: (program ? this.surfaces.get(program)?.part.activeGroup : undefined) ?? this.editorGroupsService.mainPart.activeGroup;
+		const own = program ? this.surfaces.get(program) : undefined;
+		const target = !sideBySide ? from.part.activeGroup : own?.part.activeGroup ?? this.editorGroupsService.mainPart.activeGroup;
+		if (sideBySide && program && !own) {
+			this.announceOpenInProgram(program, input.resource);
+		}
 		const pane = await this.editorService.openEditor(input, target);
 		return getCodeEditor(pane?.getControl());
 	}
@@ -269,7 +271,31 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		if (!program || this.surfaces.size === 0) {
 			return undefined;
 		}
-		return this.surfaces.get(program)?.part.activeGroup ?? this.editorGroupsService.mainPart.activeGroup;
+		const own = this.surfaces.get(program);
+		if (own) {
+			return own.part.activeGroup;
+		}
+		this.announceOpenInProgram(program, resource);
+		return this.editorGroupsService.mainPart.activeGroup;
+	}
+
+	/**
+	 * Tell the page that VS Code opens `resource`, a file of `program`, in the main part, because no surface shows the
+	 * program. The page asks gaze to open a tile for the program, and the surface of the tile takes the editor from the
+	 * main part, with its cursor. So the page receives the file after the main part has its editor.
+	 */
+	private announceOpenInProgram(program: string, resource: URI): void {
+		const announce = () => mainWindow.dispatchEvent(new CustomEvent('membrane:open-in-program', { detail: { program, uri: resource.toString() } }));
+		const opened = () => this.editorGroupsService.mainPart.groups.some(group => group.editors.some(editor => EditorResourceAccessor.getCanonicalUri(editor)?.toString() === resource.toString()));
+		const listener = this.editorService.onDidEditorsChange(() => {
+			if (opened()) {
+				listener.dispose();
+				clearTimeout(timeout);
+				announce();
+			}
+		});
+		// An open that fails, for example of a file that does not exist, announces nothing.
+		const timeout = setTimeout(() => listener.dispose(), 10_000);
 	}
 
 	/** The group of the parking part. The first call makes the part, in a container that does not show. */
