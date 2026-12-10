@@ -181,8 +181,10 @@ export class MembraneEditorMetricsContribution extends Disposable implements IWo
 	}
 }
 
+// MEMBRANE: Firefox gives no idle time while gaze paints, so a contribution of the phase AfterRestored came about
+// 100 s after the load.
 registerWorkbenchContribution2(
 	MembraneEditorMetricsContribution.ID,
 	MembraneEditorMetricsContribution,
-	WorkbenchPhase.AfterRestored
+	WorkbenchPhase.BlockRestore
 );

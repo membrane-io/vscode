@@ -27,6 +27,7 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { setMembraneGroupResolver } from '../../../services/editor/common/editorGroupFinder.js';
 import { IContentPart, IEditorGroup, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { ILifecycleService, LifecyclePhase } from '../../../services/lifecycle/common/lifecycle.js';
 
 /** The API of the editor surfaces on the window, for the page that holds the workbench. */
 export interface IMembraneEditorSurfaces {
@@ -91,6 +92,7 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 		@IEditorService private readonly editorService: IEditorService,
 		@IFileService private readonly fileService: IFileService,
 		@ICodeEditorService codeEditorService: ICodeEditorService,
+		@ILifecycleService lifecycleService: ILifecycleService,
 	) {
 		super();
 		this._register(setMembraneGroupResolver(resource => this.groupFor(resource)));
@@ -105,7 +107,12 @@ class MembraneEditorSurfaces extends Disposable implements IWorkbenchContributio
 			close: id => this.close(id),
 			ids: () => [...this.surfaces.keys()],
 		};
-		(mainWindow as unknown as { membraneEditorSurfaces?: IMembraneEditorSurfaces }).membraneEditorSurfaces = api;
+		// The page makes the surfaces after the editor parts restored their editors.
+		void lifecycleService.when(LifecyclePhase.Restored).then(() => {
+			if (!this._store.isDisposed) {
+				(mainWindow as unknown as { membraneEditorSurfaces?: IMembraneEditorSurfaces }).membraneEditorSurfaces = api;
+			}
+		});
 		this._register({ dispose: () => { for (const id of [...this.surfaces.keys()]) { this.close(id); } } });
 	}
 
@@ -374,4 +381,7 @@ registerAction2(class GoToDefinitionInItsProgramAction extends DefinitionAction 
 	}
 });
 
-registerWorkbenchContribution2(MembraneEditorSurfaces.ID, MembraneEditorSurfaces, WorkbenchPhase.AfterRestored);
+// MEMBRANE: the workbench makes a contribution of the phase AfterRestored in idle time. Firefox gives no idle time
+// while gaze paints in each frame, so the surfaces came about 100 s after the load. This phase makes the
+// contribution before the restore, and the API waits for the restore.
+registerWorkbenchContribution2(MembraneEditorSurfaces.ID, MembraneEditorSurfaces, WorkbenchPhase.BlockRestore);
